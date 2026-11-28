@@ -6,7 +6,7 @@ from sqlmodel import Session, select  # noqa: E402
 from app.db import engine  # noqa: E402
 from app.logic import suggest_qty  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Movement  # noqa: E402
+from app.models import Movement, utc  # noqa: E402
 
 
 def client():
@@ -95,7 +95,7 @@ def test_forecast_from_consumption():
     c.post(f"/api/items/{it['id']}/movements", json={"kind": "out", "amount": 400})
     with Session(engine) as db:
         mv = db.exec(select(Movement).where(Movement.item_id == it["id"], Movement.kind == "out")).first()
-        mv.created_at = mv.created_at - timedelta(days=4)
+        mv.created_at = utc(mv.created_at) - timedelta(days=4)
         db.add(mv)
         db.commit()
     st = [i for i in c.get("/api/items").json() if i["id"] == it["id"]][0]["status"]

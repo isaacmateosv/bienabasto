@@ -13,7 +13,9 @@ if DATABASE_URL.startswith("sqlite"):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 else:
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    # Sesión en UTC: las marcas de tiempo no dependen de la zona horaria del servidor
+    connect_args = {"options": "-c timezone=utc"} if DATABASE_URL.startswith("postgresql") else {}
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=connect_args)
 
 
 def _ensure_columns() -> None:

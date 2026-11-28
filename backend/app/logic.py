@@ -23,7 +23,7 @@ from typing import Dict, List, Optional
 
 from sqlmodel import Session, select
 
-from .models import Alert, Batch, Item, Movement, ShoppingLine, ShoppingList, Workspace, now
+from .models import Alert, Batch, Item, Movement, ShoppingLine, ShoppingList, Workspace, now, utc
 
 EPS = 1e-9
 MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
@@ -92,8 +92,9 @@ def consumption_rates(db: Session, ws: Workspace, item_ids: Optional[List[int]] 
     for m in db.exec(q):
         if m.kind == "out":
             totals[m.item_id] = totals.get(m.item_id, 0) + abs(m.delta)
-        if m.item_id not in first or m.created_at < first[m.item_id]:
-            first[m.item_id] = m.created_at
+        created = utc(m.created_at)
+        if m.item_id not in first or created < first[m.item_id]:
+            first[m.item_id] = created
     rates = {}
     for iid, total in totals.items():
         days = (now() - first[iid]).total_seconds() / 86400
@@ -165,7 +166,7 @@ def statuses(db: Session, ws: Workspace, items: List[Item]) -> Dict[int, Status]
 def item_batches(db: Session, item: Item) -> List[Batch]:
     """Lotes con existencia, en orden FEFO (vence antes primero; sin fecha al final)."""
     bs = db.exec(select(Batch).where(Batch.item_id == item.id, Batch.quantity > EPS)).all()
-    return sorted(bs, key=lambda b: (b.expires_on is None, b.expires_on or date.max, b.received_at))
+    return sorted(bs, key=lambda b: (b.expires_on is None, b.expires_on or date.max, utc(b.received_at)))
 
 
 def _take(db: Session, batches: List[Batch], amount: float) -> None:

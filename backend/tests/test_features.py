@@ -142,13 +142,14 @@ def test_sliding_expiry(monkeypatch):
     from app import auth
     from app.db import engine
     from app.models import Session as SessionRow
+    from app.models import utc
 
     c = client()
     register(c, "slide@x.com")
     th = auth.hash_token(c.headers["Authorization"].split()[1])
     with DBS(engine) as db:
         s = db.get(SessionRow, th)
-        s.last_seen = s.created_at = s.created_at - timedelta(days=auth.SESSION_DAYS + 1)
+        s.last_seen = s.created_at = utc(s.created_at) - timedelta(days=auth.SESSION_DAYS + 1)
         db.add(s)
         db.commit()
     assert c.get("/api/me").status_code == 401  # inactiva demasiado tiempo
@@ -158,7 +159,7 @@ def test_sliding_expiry(monkeypatch):
         "email": "slide@x.com", "password": "secreto12", "device_name": "PC"}).json()["token"]
     with DBS(engine) as db:
         s = next(x for x in db.exec(sel(SessionRow)) if x.device_name == "PC")
-        s.last_seen = s.created_at = s.created_at - timedelta(days=auth.SESSION_DAYS + 1)
+        s.last_seen = s.created_at = utc(s.created_at) - timedelta(days=auth.SESSION_DAYS + 1)
         db.add(s)
         db.commit()
     assert d.get("/api/me").status_code == 200

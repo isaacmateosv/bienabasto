@@ -23,7 +23,7 @@ from .security import SecurityHeaders, guard_auth, limiter
 from .db import engine, get_db, init_db
 from .models import (Alert, Batch, Category, Item, Location, Movement, PasswordReset, PushSubscription, Session,
                      ShoppingLine,
-                     ShoppingList, User, Workspace, now)
+                     ShoppingList, User, Workspace, now, utc)
 from .fields import FieldError, clean_custom, normalize_defs
 from .profiles import BASE_TERMS, PROFILES, profile_fields, profile_terms
 
@@ -278,7 +278,7 @@ def forgot_password(data: ForgotIn, request: Request, db: DB = Depends(get_db)):
 def reset_password(data: ResetIn, request: Request, db: DB = Depends(get_db)):
     guard_auth(request, "reset")
     row = db.get(PasswordReset, hashlib.sha256(data.token.encode()).hexdigest())
-    if not row or row.created_at < now() - timedelta(minutes=RESET_MINUTES):
+    if not row or utc(row.created_at) < now() - timedelta(minutes=RESET_MINUTES):
         if row:
             db.delete(row)
             db.commit()
@@ -315,7 +315,7 @@ def me(ctx: Ctx = Depends(current)):
 def my_sessions(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     """Navegadores y apps de escritorio con sesión abierta (para revisarlos o cerrarlos)."""
     rows = db.exec(select(Session).where(Session.user_id == ctx.user.id)).all()
-    rows = sorted(rows, key=lambda s: s.last_seen or s.created_at, reverse=True)
+    rows = sorted(rows, key=lambda s: utc(s.last_seen or s.created_at), reverse=True)
     return [{"id": s.token[:16], "device_name": s.device_name, "user_agent": s.user_agent,
              "created_at": s.created_at, "last_seen": s.last_seen, "current": s.token == ctx.token}
             for s in rows]

@@ -9,7 +9,7 @@ from fastapi import Depends, Header, HTTPException
 from sqlmodel import Session as DB
 
 from .db import get_db
-from .models import Session, User, Workspace, now
+from .models import Session, User, Workspace, now, utc
 
 ITERATIONS = 200_000
 # Caducidad por inactividad: se renueva con cada uso
@@ -50,7 +50,7 @@ def new_session(db: DB, user: User, device_name: Optional[str] = None,
 
 def session_expired(s: Session) -> bool:
     days = DEVICE_SESSION_DAYS if s.device_name else SESSION_DAYS
-    return (s.last_seen or s.created_at) < now() - timedelta(days=days)
+    return utc(s.last_seen or s.created_at) < now() - timedelta(days=days)
 
 
 class Ctx:
@@ -73,7 +73,7 @@ def current(authorization: str = Header(default=""), db: DB = Depends(get_db)) -
     ws = db.get(Workspace, user.workspace_id) if user else None
     if not user or not ws:
         raise HTTPException(401, "No autenticado")
-    if not s.last_seen or now() - s.last_seen > TOUCH_EVERY:
+    if not s.last_seen or now() - utc(s.last_seen) > TOUCH_EVERY:
         s.last_seen = now()
         db.add(s)
         db.commit()

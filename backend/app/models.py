@@ -10,7 +10,7 @@ Conceptos:
 - Alert: avisos persistentes (bajo mínimo, agotado, por agotarse) con
   deduplicación para no notificar dos veces lo mismo.
 """
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from sqlalchemy import JSON, Column
@@ -18,7 +18,15 @@ from sqlmodel import Field, SQLModel
 
 
 def now() -> datetime:
-    return datetime.utcnow()
+    """Hora actual en UTC con zona horaria (las versiones nuevas de SQLModel la exigen)."""
+    return datetime.now(timezone.utc)
+
+
+def utc(dt: Optional[datetime]) -> Optional[datetime]:
+    """Normaliza a UTC con zona. SQLite (y SQLModel antiguo) devuelve fechas sin zona: se asumen UTC."""
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
 class Workspace(SQLModel, table=True):
