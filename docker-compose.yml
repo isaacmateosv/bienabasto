@@ -1,0 +1,110 @@
+# BienAbasto: app + PostgreSQL, con dos formas opcionales de publicarla en internet.
+#
+#   cp .env.example .env            # y ajusta los valores
+#
+#   Local (tu red):        docker compose up -d
+#   Túnel (Cloudflare):    docker compose --profile tunnel up -d     (requiere TUNNEL_TOKEN)
+#   Servidor con dominio:  docker compose --profile https up -d      (requiere DOMAIN)
+#
+# Usa la imagen publicada en GitHub Container Registry. Para compilarla desde el código:
+#   docker compose up -d --build
+# Opción mínima con SQLite en un solo contenedor: docker-compose.sqlite.yml
+
+x-app-env: &app-env
+  APP_URL: ${APP_URL:-}
+  TZ: ${TZ:-UTC}
+  ALLOW_SIGNUP: ${ALLOW_SIGNUP:-true}
+  SESSION_DAYS: ${SESSION_DAYS:-30}
+  DEVICE_SESSION_DAYS: ${DEVICE_SESSION_DAYS:-365}
+  ALERT_CHECK_MINUTES: ${ALERT_CHECK_MINUTES:-60}
+  LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-10}
+  LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+  VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
+  # Confía en las cabeceras X-Forwarded-* (IP real y https) del proxy o túnel
+  FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-*}
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  app:
+    image: ${IMAGE:-ghcr.io/isaacmateosv/bienabasto}:${TAG:-latest}
+    build: .
+    <<: *hardening
+    ports:
+      # En un servidor público usa APP_BIND=127.0.0.1 para que sólo se entre por Caddy/túnel
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8000}:8000"
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-bienabasto}:${POSTGRES_PASSWORD:-bienabasto}@db:5432/${POSTGRES_DB:-bienabasto}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bienabasto}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bienabasto}
+      POSTGRES_DB: ${POSTGRES_DB:-bienabasto}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    restart: unless-stopped
+
+  # --- Opción A: servidor propio con dominio -> HTTPS automático (Let's Encrypt) ---
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  # --- Opción B: túnel de Cloudflare (sin abrir puertos ni IP pública) ---
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:

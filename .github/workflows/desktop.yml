@@ -1,0 +1,93 @@
+name: Apps de escritorio
+
+# Compila la app de barra de menú (macOS) y la de bandeja (Windows).
+# Con una etiqueta v1.2.3 además crea un Release de GitHub con los instaladores.
+
+on:
+  push:
+    tags: ["v*.*.*"]   # sin filtro de rutas: GitHub lo ignoraría con etiquetas
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS (universal)
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: desktop/macos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versión
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0-dev"; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+      - name: Compila y empaqueta
+        run: ./scripts/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            desktop/macos/dist/BienAbasto-macOS.dmg
+            desktop/macos/dist/BienAbasto-macOS.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows (${{ matrix.arch }})
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    defaults:
+      run:
+        working-directory: desktop/windows
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Versión
+        run: |
+          $v = "$env:GITHUB_REF_NAME" -replace '^v', ''
+          if ($v -notmatch '^\d+\.\d+\.\d+') { $v = "0.0.0" }
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Publica (un solo .exe, sin requerir .NET instalado)
+        run: >
+          dotnet publish BienAbastoTray/BienAbastoTray.csproj -c Release -r win-${{ matrix.arch }}
+          --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:Version=$env:VERSION -o publish/${{ matrix.arch }}
+      - name: Instalador (Inno Setup)
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            $env:PATH += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          }
+          iscc /DAppVersion=$env:VERSION /DArch=${{ matrix.arch }} installer.iss
+          Copy-Item publish/${{ matrix.arch }}/BienAbasto.exe dist/BienAbasto-Windows-${{ matrix.arch }}-portable.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: desktop/windows/dist/*
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

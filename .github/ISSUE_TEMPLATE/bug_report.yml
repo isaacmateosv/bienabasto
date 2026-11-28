@@ -1,0 +1,28 @@
+name: Reportar un error
+description: Algo no funciona como debería
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: ¿Qué pasó?
+      description: Qué hiciste, qué esperabas y qué ocurrió en realidad.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: ¿Dónde?
+      options: [Web, App de macOS, App de Windows, Docker / instalación, Otro]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión
+      description: Aparece en Ajustes de las apps o en /api/health
+  - type: textarea
+    id: logs
+    attributes:
+      label: Registros o capturas (opcional)
+      description: Sin contraseñas, tokens ni datos personales.

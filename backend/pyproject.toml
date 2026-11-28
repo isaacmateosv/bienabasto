@@ -1,0 +1,24 @@
+[project]
+name = "bienabasto"
+version = "0.1.0"
+description = "Inventario y lista de compras automática, agnóstico al giro de negocio"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM"]
+ignore = [
+  "E741",   # variables `l` en comprensiones cortas
+  "B008",   # Depends() en argumentos: patrón estándar de FastAPI
+  "B904",   # raise ... from en HTTPException: no aporta aquí
+  "UP006", "UP007", "UP035", "UP045",  # Optional/List: el código soporta Python 3.9
+  "SIM108", # ternarios forzados
+]

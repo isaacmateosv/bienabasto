@@ -1,0 +1,57 @@
+import logging
+import os
+
+from sqlalchemy import inspect, text
+from sqlmodel import Session, SQLModel, create_engine
+
+log = logging.getLogger("bienabasto.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./data/bienabasto.db")
+
+if DATABASE_URL.startswith("sqlite"):
+    path = DATABASE_URL.split("///", 1)[-1]
+    if path and path != ":memory:":
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+else:
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+
+
+def _ensure_columns() -> None:
+    """Migración mínima: agrega columnas nuevas a tablas existentes.
+
+    `create_all` crea tablas faltantes pero no columnas nuevas. Esto cubre el caso
+    habitual de evolución (agregar campos opcionales) sin requerir Alembic.
+    """
+    insp = inspect(engine)
+    existing_tables = set(insp.get_table_names())
+    with engine.begin() as conn:
+        for table in SQLModel.metadata.sorted_tables:
+            if table.name not in existing_tables:
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                ddl_type = col.type.compile(dialect=engine.dialect)
+                default = ""
+                if col.default is not None and getattr(col.default, "is_scalar", False):
+                    v = col.default.arg
+                    if isinstance(v, bool):
+                        v = ("TRUE" if v else "FALSE") if engine.dialect.name != "sqlite" else int(v)
+                    elif isinstance(v, str):
+                        v = "'" + v.replace("'", "''") + "'"
+                    default = f" DEFAULT {v}"
+                prep = engine.dialect.identifier_preparer
+                conn.execute(text(f"ALTER TABLE {prep.quote(table.name)} ADD COLUMN {prep.quote(col.name)} {ddl_type}{default}"))
+                log.info("Columna agregada: %s.%s", table.name, col.name)
+
+
+def init_db() -> None:
+    from . import models  # noqa: F401  (registra tablas)
+    SQLModel.metadata.create_all(engine)
+    _ensure_columns()
+
+
+def get_db():
+    with Session(engine) as s:
+        yield s

@@ -1,0 +1,7 @@
+# Sólo backend/app, backend/requirements.txt y frontend entran a la imagen
+*
+!backend/requirements.txt
+!backend/app/**
+!frontend/**
+**/__pycache__
+**/*.pyc
