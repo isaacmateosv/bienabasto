@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from . import config
+from .i18n import t
 
 # Recursos externos permitidos: lector de códigos (ZXing desde jsDelivr, sólo si el
 # navegador no trae BarcodeDetector) y búsqueda opcional de productos (Open Food Facts).
@@ -53,7 +54,7 @@ class RateLimiter:
                 q.popleft()
             if len(q) >= limit:
                 retry = int(q[0] + window_s - now) + 1
-                raise HTTPException(429, f"Demasiados intentos. Intenta de nuevo en {max(retry // 60, 1)} min.",
+                raise HTTPException(429, t("Demasiados intentos. Intenta de nuevo en {n} min.", n=max(retry // 60, 1)),
                                     headers={"Retry-After": str(retry)})
             q.append(now)
 

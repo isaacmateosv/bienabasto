@@ -4,6 +4,7 @@ import hashlib
 import io
 import logging
 import os
+import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
@@ -11,13 +12,16 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.exceptions import HTTPException as FastAPIHTTPException
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlmodel import Session as DB
 from sqlmodel import select
 
-from . import config, logic, notify
+from . import config, i18n, logic, notify
+from .i18n import t
 from .auth import Ctx, current, hash_password, new_session, owner, verify_password
 from .security import SecurityHeaders, guard_auth, limiter
 from .db import engine, get_db, init_db
@@ -25,7 +29,7 @@ from .models import (Alert, Batch, Category, Item, Location, Movement, PasswordR
                      ShoppingLine,
                      ShoppingList, User, Workspace, now, utc)
 from .fields import FieldError, clean_custom, normalize_defs
-from .profiles import BASE_TERMS, PROFILES, profile_fields, profile_terms
+from .profiles import PROFILES, content, localized_terms, profile_fields, profile_terms
 
 log = logging.getLogger("bienabasto")
 CHECK_INTERVAL = int(os.getenv("ALERT_CHECK_MINUTES", "60")) * 60
@@ -56,6 +60,27 @@ app = FastAPI(title="BienAbasto", lifespan=lifespan,
 app.add_middleware(SecurityHeaders)
 
 
+class LanguageMiddleware(BaseHTTPMiddleware):
+    """Idioma de cada petición: X-Lang (elegido en la app) o Accept-Language."""
+
+    async def dispatch(self, request, call_next):
+        i18n.set_lang(i18n.from_headers(request.headers.get("x-lang"), request.headers.get("accept-language")))
+        resp = await call_next(request)
+        resp.headers.setdefault("Content-Language", i18n.lang())
+        return resp
+
+
+app.add_middleware(LanguageMiddleware)
+
+
+@app.exception_handler(FastAPIHTTPException)
+async def translated_http_error(request: Request, exc: FastAPIHTTPException):
+    """Los mensajes de error se escriben en español y se traducen al idioma de la petición."""
+    with i18n.use_lang(i18n.from_headers(request.headers.get("x-lang"), request.headers.get("accept-language"))):
+        detail = t(exc.detail) if isinstance(exc.detail, str) else exc.detail
+    return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+
+
 def after_change(db: DB, ws: Workspace) -> None:
     logic.sync_list(db, ws)
     notify.send_alerts(ws, logic.refresh_alerts(db, ws))
@@ -70,6 +95,7 @@ class RegisterIn(BaseModel):
     workspace_name: Optional[str] = None
     profile: str = "generico"
     join_code: Optional[str] = None  # unirse a un espacio existente
+    lang: Optional[str] = None  # es | en (por defecto, el de la petición)
 
 
 class LoginIn(BaseModel):
@@ -90,6 +116,7 @@ class WorkspaceIn(BaseModel):
     currency: Optional[str] = None
     field_defs: Optional[List[dict]] = None
     expiry_warning_days: Optional[int] = None
+    lang: Optional[str] = None  # idioma del espacio (webhook)
 
 
 class NamedIn(BaseModel):
@@ -148,7 +175,8 @@ class LinePatch(BaseModel):
 
 @app.get("/api/profiles")
 def get_profiles():
-    return {k: {"label": v["label"], "terms": profile_terms(k)} for k, v in PROFILES.items()}
+    lang = i18n.lang()
+    return {k: {"label": content(k, lang)["label"], "terms": profile_terms(k, lang)} for k in PROFILES}
 
 
 def dump(obj, exclude=()) -> dict:
@@ -159,10 +187,11 @@ def dump(obj, exclude=()) -> dict:
 def me_payload(user: User, ws: Workspace) -> dict:
     return {
         "user": {"id": user.id, "name": user.name, "email": user.email, "role": user.role,
-                 "email_alerts": user.email_alerts},
+                 "email_alerts": user.email_alerts, "lang": user.lang or "es"},
         "workspace": {
             **dump(ws, exclude=("terms", "join_code")),
-            "terms": {**BASE_TERMS, **(ws.terms or {})},
+            # Términos en el idioma de quien consulta, respetando lo que el espacio personalizó
+            "terms": localized_terms(ws.profile, ws.terms or {}, i18n.lang()),
             "join_code": ws.join_code if user.role == "owner" else None,
         },
     }
@@ -194,6 +223,7 @@ def register(data: RegisterIn, request: Request, db: DB = Depends(get_db)):
     if db.exec(select(User).where(User.email == email)).first():
         raise HTTPException(400, "Ese correo ya está registrado")
     role = "member"
+    user_lang = i18n.normalize(data.lang) or i18n.lang()
     if data.join_code:
         ws = db.exec(select(Workspace).where(Workspace.join_code == data.join_code.strip().upper())).first()
         if not ws:
@@ -201,25 +231,26 @@ def register(data: RegisterIn, request: Request, db: DB = Depends(get_db)):
     else:
         if data.profile not in PROFILES:
             raise HTTPException(400, "Perfil desconocido")
-        p = PROFILES[data.profile]
+        p, lang = PROFILES[data.profile], user_lang
+        c = content(data.profile, lang)
         ws = Workspace(
-            name=(data.workspace_name or "Mi espacio").strip(), profile=data.profile,
-            join_code=secrets.token_hex(3).upper(), terms=profile_terms(data.profile),
-            units=p["units"], coverage_days=p["coverage_days"],
+            name=(data.workspace_name or ("My workspace" if lang == "en" else "Mi espacio")).strip(), profile=data.profile,
+            join_code=secrets.token_hex(3).upper(), terms=profile_terms(data.profile, lang),
+            units=c["units"], coverage_days=p["coverage_days"],
             default_lead_time_days=p["lead_time_days"],
-            field_defs=profile_fields(data.profile),
-            expiry_warning_days=p.get("expiry_warning_days", 3),
+            field_defs=profile_fields(data.profile, lang),
+            expiry_warning_days=p.get("expiry_warning_days", 3), lang=lang,
         )
         db.add(ws)
         db.commit()
         db.refresh(ws)
-        for c in p["categories"]:
-            db.add(Category(workspace_id=ws.id, name=c))
-        for l in p["locations"]:
-            db.add(Location(workspace_id=ws.id, name=l))
+        for cat in c["categories"]:
+            db.add(Category(workspace_id=ws.id, name=cat))
+        for loc in c["locations"]:
+            db.add(Location(workspace_id=ws.id, name=loc))
         role = "owner"
     user = User(workspace_id=ws.id, email=email, name=data.name.strip(),
-                password_hash=hash_password(data.password), role=role)
+                password_hash=hash_password(data.password), role=role, lang=user_lang)
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -265,12 +296,14 @@ def forgot_password(data: ForgotIn, request: Request, db: DB = Depends(get_db)):
         db.commit()
         base = config.APP_URL or str(request.base_url).rstrip("/")
         link = f"{base}/#/reset?token={token}"
-        notify._bg(notify._safe_email, [user.email], "Recupera tu contraseña",
-                   f"Para elegir una contraseña nueva abre este enlace (vale {RESET_MINUTES} minutos):\n{link}\n\n"
-                   "Si no lo pediste, ignora este correo.",
-                   notify.email_html("Recupera tu contraseña",
-                                     [f"El enlace vale {RESET_MINUTES} minutos.", "Si no lo pediste, ignora este correo."],
-                                     link_label="Elegir contraseña nueva", link_url=link))
+        with i18n.use_lang(user.lang):
+            subject = t("Recupera tu contraseña")
+            text = (t("Para elegir una contraseña nueva abre este enlace (vale {m} minutos):", m=RESET_MINUTES)
+                    + f"\n{link}\n\n" + t("Si no lo pediste, ignora este correo."))
+            html = notify.email_html(subject, [t("El enlace vale {m} minutos.", m=RESET_MINUTES),
+                                               t("Si no lo pediste, ignora este correo.")],
+                                     link_label=t("Elegir contraseña nueva"), link_url=link)
+        notify._bg(notify._safe_email, [user.email], subject, text, html)
     return {"ok": True}
 
 
@@ -337,6 +370,7 @@ def revoke_session(sid: str, ctx: Ctx = Depends(current), db: DB = Depends(get_d
 class PrefsIn(BaseModel):
     email_alerts: Optional[bool] = None
     name: Optional[str] = None
+    lang: Optional[str] = None
 
 
 @app.put("/api/me")
@@ -346,6 +380,9 @@ def update_me(data: PrefsIn, ctx: Ctx = Depends(current), db: DB = Depends(get_d
         user.email_alerts = data.email_alerts
     if data.name and data.name.strip():
         user.name = data.name.strip()
+    if i18n.normalize(data.lang):
+        user.lang = i18n.normalize(data.lang)
+        i18n.set_lang(user.lang)  # la respuesta ya sale en el idioma nuevo
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -417,18 +454,18 @@ def push_unsubscribe(data: PushSubIn, ctx: Ctx = Depends(current), db: DB = Depe
 def test_my_notifications(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     """Prueba los canales personales: push a mis dispositivos y correo a mí."""
     subs = db.exec(select(PushSubscription).where(PushSubscription.user_id == ctx.user.id)).all()
-    sent = notify.send_push(db, subs, {"title": "Notificación de prueba ✅",
-                                       "body": f"Así te avisaremos cuando algo se acabe en {ctx.ws.name}.",
+    sent = notify.send_push(db, subs, {"title": t("Notificación de prueba ✅"),
+                                       "body": t("Así te avisaremos cuando algo se acabe en {ws}.", ws=ctx.ws.name),
                                        "url": "/#/panel", "tag": "test"})
     emailed = False
     if config.smtp_enabled() and ctx.user.email_alerts:
         try:
-            msg = f"Así te avisaremos cuando algo se acabe en {ctx.ws.name}."
-            notify.send_email([ctx.user.email], "Correo de prueba ✅", msg,
-                              notify.email_html("Correo de prueba ✅", [msg], "/#/panel"))
+            msg = t("Así te avisaremos cuando algo se acabe en {ws}.", ws=ctx.ws.name)
+            notify.send_email([ctx.user.email], t("Correo de prueba ✅"), msg,
+                              notify.email_html(t("Correo de prueba ✅"), [msg], "/#/panel"))
             emailed = True
         except Exception as e:  # noqa: BLE001
-            raise HTTPException(502, f"No se pudo enviar el correo: {e}")
+            raise HTTPException(502, t("No se pudo enviar el correo: {e}", e=e))
     return {"push_sent": sent, "push_devices": len(subs), "emailed": emailed}
 
 
@@ -445,6 +482,10 @@ def update_workspace(data: WorkspaceIn, ctx: Ctx = Depends(owner), db: DB = Depe
         if k in ("coverage_days", "forecast_window_days", "default_lead_time_days",
                  "expiry_warning_days") and v is not None and v < 0:
             raise HTTPException(400, "Los días no pueden ser negativos")
+        if k == "lang":
+            v = i18n.normalize(v)
+            if not v:
+                continue
         if k == "field_defs":
             try:
                 v = normalize_defs(v or [], ws.field_defs or [])
@@ -468,10 +509,11 @@ def apply_profile(profile: str, ctx: Ctx = Depends(owner), db: DB = Depends(get_
     if profile not in PROFILES:
         raise HTTPException(400, "Perfil desconocido")
     ws = db.get(Workspace, ctx.ws.id)
-    ws.profile, ws.terms, ws.units = profile, profile_terms(profile), PROFILES[profile]["units"]
+    lang = i18n.lang()
+    ws.profile, ws.terms, ws.units = profile, profile_terms(profile, lang), content(profile, lang)["units"]
     # Agrega los campos típicos del giro que aún no existan (no borra los propios)
     have = {d["label"].lower() for d in ws.field_defs or []}
-    extra = [d for d in profile_fields(profile) if d["label"].lower() not in have]
+    extra = [d for d in profile_fields(profile, lang) if d["label"].lower() not in have]
     if extra:
         ws.field_defs = normalize_defs(list(ws.field_defs or []) + extra, ws.field_defs or [])
     ws.expiry_warning_days = PROFILES[profile].get("expiry_warning_days", ws.expiry_warning_days)
@@ -495,8 +537,8 @@ def test_webhook(ctx: Ctx = Depends(owner)):
     if not ctx.ws.webhook_url:
         raise HTTPException(400, "No hay webhook configurado")
     notify._bg(notify._post, ctx.ws.webhook_url, {
-        "text": f"[{ctx.ws.name}] Mensaje de prueba ✅", "content": f"[{ctx.ws.name}] Mensaje de prueba ✅",
-        "workspace": ctx.ws.name, "messages": ["Mensaje de prueba ✅"]})
+        "text": f"[{ctx.ws.name}] " + t("Mensaje de prueba ✅"), "content": f"[{ctx.ws.name}] " + t("Mensaje de prueba ✅"),
+        "workspace": ctx.ws.name, "messages": [t("Mensaje de prueba ✅")]})
     return {"ok": True}
 
 
@@ -577,7 +619,7 @@ def validate_item(data: ItemIn, ctx: Ctx, db: DB, item_id: Optional[int] = None)
         dup = db.exec(select(Item).where(Item.workspace_id == ctx.ws.id, Item.code == data.code,
                                          Item.active == True, Item.id != (item_id or -1))).first()  # noqa: E712
         if dup:
-            raise HTTPException(409, f"El código ya pertenece a «{dup.name}»")
+            raise HTTPException(409, t("El código ya pertenece a «{name}»", name=dup.name))
     try:
         data.custom = clean_custom(ctx.ws.field_defs or [], data.custom)
     except FieldError as e:
@@ -843,7 +885,7 @@ def import_items(data: ImportIn, ctx: Ctx = Depends(current), db: DB = Depends(g
         try:
             item.custom = clean_custom(defs, custom)
         except FieldError as e:
-            raise HTTPException(400, f"Fila «{name}»: {e}")
+            raise HTTPException(400, t("Fila «{name}»: {e}", name=name, e=e))
         if item.track_expiry and item.id:
             logic.reconcile_batches(db, item)
         db.add(item)
@@ -887,7 +929,8 @@ def dashboard(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
 def list_alerts(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     alerts = db.exec(select(Alert).where(Alert.workspace_id == ctx.ws.id, Alert.resolved_at == None)  # noqa: E711
                      .order_by(Alert.created_at.desc())).all()
-    return alerts
+    texts = logic.localized_messages(db, ctx.ws, alerts)  # en el idioma de quien consulta
+    return [{**dump(a), "message": texts.get(a.id, a.message)} for a in alerts]
 
 
 @app.post("/api/alerts/seen")
@@ -1026,13 +1069,14 @@ def email_shopping(data: EmailListIn, ctx: Ctx = Depends(current), db: DB = Depe
         to = [u.email for u in db.exec(select(User).where(User.workspace_id == ctx.ws.id))]
     else:
         to = [ctx.user.email]
-    title = f"{ctx.ws.terms.get('shopping_list', 'Lista de compras')} – {ctx.ws.name}"
-    total = f"\nEstimado: {ctx.ws.currency}{p['est_total']:,.2f}" if p["est_total"] else ""
+    terms = localized_terms(ctx.ws.profile, ctx.ws.terms or {}, i18n.lang())
+    title = f"{terms.get('shopping_list', t('Lista de compras'))} – {ctx.ws.name}"
+    total = f"\n{t('Estimado')}: {ctx.ws.currency}{p['est_total']:,.2f}" if p["est_total"] else ""
     try:
         notify.send_email(to, title, "\n".join(f"• {l}" for l in lines) + total,
                           notify.email_html(title, lines + ([total.strip()] if total else [])))
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(502, f"No se pudo enviar el correo: {e}")
+        raise HTTPException(502, t("No se pudo enviar el correo: {e}", e=e))
     return {"sent_to": len(to)}
 
 
@@ -1063,9 +1107,23 @@ def health():
 if FRONTEND.exists():
     app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
+    def _asset_version() -> str:
+        """Versión de los archivos estáticos: cambia con cada despliegue, así el navegador no usa copias viejas."""
+        v = os.getenv("APP_VERSION", "dev")
+        if v and v != "dev":
+            return v
+        h = hashlib.sha256()
+        for f in sorted(FRONTEND.iterdir()):
+            if f.is_file():
+                h.update(f.read_bytes())
+        return h.hexdigest()[:10]
+
+    _INDEX = re.sub(r'(/static/[\w.-]+\.(?:js|css|json|svg))"', rf'\1?v={_asset_version()}"',
+                    (FRONTEND / "index.html").read_text())
+
     @app.get("/")
     def index():
-        return FileResponse(FRONTEND / "index.html", headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(_INDEX, headers={"Cache-Control": "no-cache"})
 
     @app.get("/sw.js")
     def service_worker():

@@ -23,10 +23,11 @@ from typing import Dict, List, Optional
 
 from sqlmodel import Session, select
 
+from . import i18n
+from .i18n import t
 from .models import Alert, Batch, Item, Movement, ShoppingLine, ShoppingList, Workspace, now, utc
 
 EPS = 1e-9
-MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 
 
 @dataclass
@@ -55,7 +56,8 @@ def fmt(x: float) -> str:
 
 
 def fmt_date(d: date) -> str:
-    return f"{d.day} {MONTHS[d.month - 1]}"
+    m = i18n.MONTHS[i18n.lang()][d.month - 1]
+    return f"{m} {d.day}" if i18n.lang() == "en" else f"{d.day} {m}"
 
 
 def suggest_qty(quantity: float, minimum: float, target: float, pack: float) -> float:
@@ -135,15 +137,15 @@ def evaluate(item: Item, ws: Workspace, rate: float, exp: Optional[dict] = None)
     days_left = (qty / rate) if rate > 0 else None
     base_target = item.target_quantity or (item.min_quantity * 2)
     target = max(base_target, rate * horizon)
-    extra = f" (sin contar {fmt(expired)} {item.unit} vencido)" if expired > EPS else ""
+    extra = t(" (sin contar {q} {u} vencido)", q=fmt(expired), u=item.unit) if expired > EPS else ""
 
     if qty <= 0 and (item.min_quantity > 0 or rate > 0 or expired > EPS):
-        level, reason = "out", "Agotado" + extra
+        level, reason = "out", t("Agotado") + extra
     elif item.min_quantity > 0 and qty <= item.min_quantity:
-        level, reason = "low", f"Bajo el mínimo ({fmt(item.min_quantity)} {item.unit})" + extra
+        level, reason = "low", t("Bajo el mínimo ({q} {u})", q=fmt(item.min_quantity), u=item.unit) + extra
     elif days_left is not None and days_left <= horizon:
         level = "forecast"
-        reason = f"Se agota en ~{math.ceil(days_left)} día(s) según tu consumo" + extra
+        reason = t("Se agota en ~{n} día(s) según tu consumo", n=math.ceil(days_left)) + extra
     else:
         level, reason = "ok", ""
 
@@ -344,13 +346,27 @@ KIND_FAMILY = {k: f for f, ks in FAMILIES.items() for k in ks}
 
 def _alert_message(item: Item, s: Status, kind: str) -> str:
     if kind == "expired":
-        return f"{item.name}: {fmt(s.expired_qty)} {item.unit} vencido. Revisa y desecha si corresponde"
+        return t("{name}: {q} {u} vencido. Revisa y desecha si corresponde", name=item.name, q=fmt(s.expired_qty), u=item.unit)
     if kind == "expiring":
         d = date.fromisoformat(s.next_expiry)
         days = (d - today()).days
-        cuando = "hoy" if days == 0 else "mañana" if days == 1 else f"en {days} días"
-        return f"{item.name}: {fmt(s.expiring_qty)} {item.unit} vence {cuando} ({fmt_date(d)})"
-    return f"{item.name}: {s.reason}. Sugerido: {fmt(s.suggested)} {item.unit}"
+        when = t("hoy") if days == 0 else t("mañana") if days == 1 else t("en {n} días", n=days)
+        return t("{name}: {q} {u} vence {when} ({date})", name=item.name, q=fmt(s.expiring_qty), u=item.unit,
+                 when=when, date=fmt_date(d))
+    return t("{name}: {reason}. Sugerido: {q} {u}", name=item.name, reason=s.reason, q=fmt(s.suggested), u=item.unit)
+
+
+def localized_messages(db: Session, ws: Workspace, alerts: List[Alert]) -> Dict[int, str]:
+    """Regenera el texto de cada aviso en el idioma activo con el estado actual del artículo."""
+    ids = {a.item_id for a in alerts}
+    items = {i.id: i for i in db.exec(select(Item).where(Item.id.in_(ids)))} if ids else {}
+    st = statuses(db, ws, list(items.values())) if items else {}
+    out = {}
+    for a in alerts:
+        item, s = items.get(a.item_id), st.get(a.item_id)
+        out[a.id] = _alert_message(item, s, a.kind) if item and s and (
+            a.kind in ("expired", "expiring") and s.expiry_level == a.kind or a.kind == s.level) else a.message
+    return out
 
 
 def refresh_alerts(db: Session, ws: Workspace) -> List[Alert]:

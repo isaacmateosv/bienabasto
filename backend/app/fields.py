@@ -10,6 +10,8 @@ import unicodedata
 from datetime import date
 from typing import Any, Dict, List
 
+from .i18n import t
+
 TYPES = ("text", "number", "date", "select", "bool")
 MAX_FIELDS = 30
 
@@ -28,18 +30,18 @@ def normalize_defs(defs: List[dict], previous: List[dict] = ()) -> List[dict]:
     """Valida y normaliza las definiciones. Conserva la clave de los campos existentes
     (aunque se renombren) para no perder los valores ya capturados."""
     if not isinstance(defs, list) or len(defs) > MAX_FIELDS:
-        raise FieldError(f"Máximo {MAX_FIELDS} campos")
+        raise FieldError(t("Máximo {n} campos", n=MAX_FIELDS))
     prev_keys = {d["key"] for d in previous or []}
     out, seen = [], set()
     for d in defs:
         if not isinstance(d, dict):
-            raise FieldError("Definición de campo inválida")
+            raise FieldError(t("Definición de campo inválida"))
         label = str(d.get("label") or "").strip()[:60]
         if not label:
-            raise FieldError("Cada campo necesita un nombre")
+            raise FieldError(t("Cada campo necesita un nombre"))
         ftype = d.get("type") or "text"
         if ftype not in TYPES:
-            raise FieldError(f"Tipo de campo inválido: {ftype}")
+            raise FieldError(t("Tipo de campo inválido: {t}", t=ftype))
         key = d.get("key") if d.get("key") in prev_keys else None
         key = key or slugify(label)
         base, n = key, 2
@@ -51,7 +53,7 @@ def normalize_defs(defs: List[dict], previous: List[dict] = ()) -> List[dict]:
             options = [str(o).strip()[:60] for o in (d.get("options") or []) if str(o).strip()]
             options = list(dict.fromkeys(options))
             if not options:
-                raise FieldError(f"«{label}» necesita al menos una opción")
+                raise FieldError(t("«{label}» necesita al menos una opción", label=label))
         out.append({"key": key, "label": label, "type": ftype, "options": options,
                     "show_in_list": bool(d.get("show_in_list"))})
     return out
@@ -61,26 +63,26 @@ def coerce(fdef: dict, value: Any) -> Any:
     """Convierte un valor capturado al tipo del campo. None/"" = vacío."""
     if value is None or (isinstance(value, str) and value.strip() == ""):
         return None
-    t, label = fdef["type"], fdef["label"]
-    if t == "number":
+    ftype, label = fdef["type"], fdef["label"]
+    if ftype == "number":
         try:
             return float(str(value).replace(",", "."))
         except ValueError:
-            raise FieldError(f"«{label}» debe ser un número")
-    if t == "date":
+            raise FieldError(t("«{label}» debe ser un número", label=label))
+    if ftype == "date":
         try:
             return date.fromisoformat(str(value)[:10]).isoformat()
         except ValueError:
-            raise FieldError(f"«{label}» debe ser una fecha (AAAA-MM-DD)")
-    if t == "bool":
+            raise FieldError(t("«{label}» debe ser una fecha (AAAA-MM-DD)", label=label))
+    if ftype == "bool":
         if isinstance(value, bool):
             return value
         return str(value).strip().lower() in ("1", "true", "si", "sí", "yes", "x", "on")
-    if t == "select":
+    if ftype == "select":
         v = str(value).strip()
         match = next((o for o in fdef["options"] if o.lower() == v.lower()), None)
         if match is None:
-            raise FieldError(f"«{label}» debe ser una de: {', '.join(fdef['options'])}")
+            raise FieldError(t("«{label}» debe ser una de: {opts}", label=label, opts=", ".join(fdef["options"])))
         return match
     return str(value).strip()[:500]
 

@@ -29,8 +29,8 @@ struct MenuContent: View {
 
     var body: some View {
         if !model.connected {
-            Text(model.error ?? "Sin conectar a un servidor")
-            Button("Conectar…") { showSettings() }
+            Text(model.error ?? L("Sin conectar a un servidor"))
+            Button(L("Conectar…")) { showSettings() }
         } else {
             header
             Divider()
@@ -38,12 +38,12 @@ struct MenuContent: View {
             expiringSection
             shoppingMenu
             Divider()
-            Button("Abrir BienAbasto") { model.open("/#/panel") }.keyboardShortcut("o")
-            Button("Actualizar ahora") { Task { await model.refresh(notifyNew: false) } }.keyboardShortcut("r")
+            Button(L("Abrir BienAbasto")) { model.open("/#/panel") }.keyboardShortcut("o")
+            Button(L("Actualizar ahora")) { Task { await model.refresh(notifyNew: false) } }.keyboardShortcut("r")
         }
         Divider()
-        Button("Ajustes…") { showSettings() }.keyboardShortcut(",")
-        Button("Salir de BienAbasto") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button(L("Ajustes…")) { showSettings() }.keyboardShortcut(",")
+        Button(L("Salir de BienAbasto")) { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 
     private func showSettings() {
@@ -59,42 +59,42 @@ struct MenuContent: View {
             Text(summary(d))
         }
         if let t = model.lastUpdate {
-            Text("Actualizado \(t.formatted(.relative(presentation: .named)))")
+            Text(L("Actualizado {when}", ["when": t.formatted(.relative(presentation: .named))]))
         }
     }
 
     private func summary(_ d: Dashboard) -> String {
         var parts: [String] = []
-        if d.counts.out > 0 { parts.append("\(d.counts.out) agotado\(d.counts.out == 1 ? "" : "s")") }
-        if d.counts.low > 0 { parts.append("\(d.counts.low) bajo mínimo") }
-        if d.counts.forecast > 0 { parts.append("\(d.counts.forecast) por agotarse") }
+        if d.counts.out > 0 { parts.append(L(d.counts.out == 1 ? "{n} agotado" : "{n} agotados", ["n": d.counts.out])) }
+        if d.counts.low > 0 { parts.append(L("{n} bajo mínimo", ["n": d.counts.low])) }
+        if d.counts.forecast > 0 { parts.append(L("{n} por agotarse", ["n": d.counts.forecast])) }
         let exp = (d.counts.expired ?? 0) + (d.counts.expiring ?? 0)
-        if exp > 0 { parts.append("\(exp) por vencer") }
-        return parts.isEmpty ? "Todo en orden ✓" : parts.joined(separator: " · ")
+        if exp > 0 { parts.append(L("{n} por vencer", ["n": exp])) }
+        return parts.isEmpty ? L("Todo en orden ✓") : parts.joined(separator: " · ")
     }
 
     @ViewBuilder private var attentionSection: some View {
         if let items = model.dashboard?.attention, !items.isEmpty {
-            Section("Requieren atención") {
+            Section(L("Requieren atención")) {
                 ForEach(items.prefix(10)) { it in
                     Button("\(icon(it.status.level))  \(it.name) — \(fmtQty(it.quantity)) \(it.unit)") {
                         model.open("/#/inventario?f=need")
                     }
                 }
-                if items.count > 10 { Text("y \(items.count - 10) más…") }
+                if items.count > 10 { Text(L("y {n} más…", ["n": items.count - 10])) }
             }
         }
     }
 
     @ViewBuilder private var expiringSection: some View {
         if let batches = model.dashboard?.expiring, !batches.isEmpty {
-            Section("Por vencer") {
+            Section(L("Por vencer")) {
                 ForEach(batches.prefix(8)) { b in
                     Menu("\(b.days < 0 ? "⛔️" : "⏳")  \(b.name) — \(fmtQty(b.quantity)) \(b.unit), \(daysText(b.days))") {
                         if b.days >= 0 {
                             Button("\(model.term("consume")) 1") { Task { await model.consumeOne(b) } }
                         }
-                        Button("Ver en el panel") { model.open("/#/panel") }
+                        Button(L("Ver en el panel")) { model.open("/#/panel") }
                     }
                 }
             }
@@ -105,7 +105,7 @@ struct MenuContent: View {
         let pending = model.shopping.filter { !$0.checked }.count
         Menu("\(model.term("shopping_list")) (\(pending))") {
             if model.shopping.isEmpty {
-                Text("No falta nada 🎉")
+                Text(L("No falta nada 🎉"))
             } else {
                 ForEach(model.shopping) { l in
                     Toggle(isOn: Binding(get: { l.checked }, set: { _ in Task { await model.toggle(l) } })) {
@@ -113,9 +113,9 @@ struct MenuContent: View {
                     }
                 }
                 Divider()
-                Button("Copiar lista") { model.copyShoppingList() }.keyboardShortcut("c")
+                Button(L("Copiar lista")) { model.copyShoppingList() }.keyboardShortcut("c")
             }
-            Button("Abrir lista…") { model.open("/#/compras") }
+            Button(L("Abrir lista…")) { model.open("/#/compras") }
         }
     }
 
@@ -124,7 +124,7 @@ struct MenuContent: View {
     }
 
     private func daysText(_ n: Int) -> String {
-        n < 0 ? "venció" : n == 0 ? "vence hoy" : n == 1 ? "vence mañana" : "vence en \(n) días"
+        n < 0 ? L("venció") : n == 0 ? L("vence hoy") : n == 1 ? L("vence mañana") : L("vence en {n} días", ["n": n])
     }
 }
 
@@ -138,27 +138,27 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Cuenta") {
+            Section(L("Cuenta")) {
                 if model.connected {
-                    LabeledContent("Servidor", value: model.serverURL)
-                    LabeledContent("Cuenta", value: model.me.map { "\($0.user.name) · \($0.workspace.name)" } ?? model.email)
+                    LabeledContent(L("Servidor"), value: model.serverURL)
+                    LabeledContent(L("Cuenta"), value: model.me.map { "\($0.user.name) · \($0.workspace.name)" } ?? model.email)
                     HStack {
-                        Button("Abrir en el navegador") { model.open("/#/panel") }
+                        Button(L("Abrir en el navegador")) { model.open("/#/panel") }
                         Spacer()
-                        Button("Desconectar", role: .destructive) { model.disconnect() }
+                        Button(L("Desconectar"), role: .destructive) { model.disconnect() }
                     }
                 } else {
-                    TextField("Servidor", text: $server, prompt: Text("https://bienabasto.midominio.com"))
-                    TextField("Correo", text: $email)
+                    TextField(L("Servidor"), text: $server, prompt: Text("https://bienabasto.midominio.com"))
+                    TextField(L("Correo"), text: $email)
                         .textContentType(.username)
-                    SecureField("Contraseña", text: $password)
+                    SecureField(L("Contraseña"), text: $password)
                         .textContentType(.password)
                         .onSubmit(connect)
                     HStack {
-                        Text("La contraseña no se guarda: se usa una sesión de dispositivo que puedes cerrar desde la web.")
+                        Text(L("La contraseña no se guarda: se usa una sesión de dispositivo que puedes cerrar desde la web."))
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Button("Conectar", action: connect)
+                        Button(L("Conectar"), action: connect)
                             .keyboardShortcut(.defaultAction)
                             .disabled(model.busy || server.isEmpty || email.isEmpty || password.isEmpty)
                     }
@@ -167,12 +167,12 @@ struct SettingsView: View {
                     Text(e).foregroundStyle(.red).font(.callout)
                 }
             }
-            Section("Preferencias") {
-                Toggle("Mostrar notificaciones de avisos", isOn: $model.notificationsOn)
-                Toggle("Abrir al iniciar sesión", isOn: Binding(
+            Section(L("Preferencias")) {
+                Toggle(L("Mostrar notificaciones de avisos"), isOn: $model.notificationsOn)
+                Toggle(L("Abrir al iniciar sesión"), isOn: Binding(
                     get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
-                Picker("Revisar cada", selection: $model.refreshMinutes) {
-                    ForEach([1, 5, 15, 30, 60], id: \.self) { Text("\($0) min").tag($0) }
+                Picker(L("Revisar cada"), selection: $model.refreshMinutes) {
+                    ForEach([1, 5, 15, 30, 60], id: \.self) { Text(L("{n} min", ["n": $0])).tag($0) }
                 }
                 .onChange(of: model.refreshMinutes) { model.schedule() }
             }

@@ -1,0 +1,141 @@
+"""Idiomas: español (base) e inglés.
+
+Estilo gettext: el texto en español es la clave. `t("Hola {n}", n=1)` devuelve la
+traducción según el idioma activo de la petición (cabecera X-Lang o Accept-Language)
+o el que se fije con `use_lang()` para tareas en segundo plano (correos, push).
+"""
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Optional
+
+LANGS = ("es", "en")
+DEFAULT_LANG = "es"
+_current: ContextVar[str] = ContextVar("lang", default=DEFAULT_LANG)
+
+EN = {
+    # --- Autenticación y cuenta ---
+    "No autenticado": "Not authenticated",
+    "Sólo el administrador puede hacer esto": "Only the administrator can do this",
+    "Demasiados intentos. Intenta de nuevo en {n} min.": "Too many attempts. Try again in {n} min.",
+    "Correo inválido": "Invalid email",
+    "Escribe tu nombre": "Enter your name",
+    "La contraseña debe tener al menos 8 caracteres": "The password must be at least 8 characters long",
+    "El registro de espacios nuevos está cerrado. Pide un código de invitación.":
+        "New workspace sign-up is closed. Ask for an invite code.",
+    "Ese correo ya está registrado": "That email is already registered",
+    "Código de invitación inválido": "Invalid invite code",
+    "Perfil desconocido": "Unknown template",
+    "Correo o contraseña incorrectos": "Wrong email or password",
+    "Este servidor no tiene correo configurado. Pide al administrador que restablezca tu contraseña.":
+        "This server has no email configured. Ask the administrator to reset your password.",
+    "El enlace no es válido o ya caducó. Pide otro.": "The link is invalid or has expired. Request a new one.",
+    "Sesión no encontrada": "Session not found",
+    "La contraseña actual no es correcta": "The current password is incorrect",
+    "Push no disponible en este servidor": "Push notifications are not available on this server",
+    "Suscripción inválida": "Invalid subscription",
+    "No se pudo enviar el correo: {e}": "The email could not be sent: {e}",
+    "Recupera tu contraseña": "Reset your password",
+    "Para elegir una contraseña nueva abre este enlace (vale {m} minutos):":
+        "To choose a new password open this link (valid for {m} minutes):",
+    "Si no lo pediste, ignora este correo.": "If you didn't request it, ignore this email.",
+    "El enlace vale {m} minutos.": "The link is valid for {m} minutes.",
+    "Elegir contraseña nueva": "Choose a new password",
+    # --- Espacio ---
+    "El webhook debe ser una URL http(s)": "The webhook must be an http(s) URL",
+    "Los días no pueden ser negativos": "Days cannot be negative",
+    "No hay webhook configurado": "No webhook configured",
+    "Mensaje de prueba ✅": "Test message ✅",
+    "Notificación de prueba ✅": "Test notification ✅",
+    "Correo de prueba ✅": "Test email ✅",
+    "Así te avisaremos cuando algo se acabe en {ws}.": "This is how we'll let you know when something runs out in {ws}.",
+    # --- Artículos ---
+    "No encontrado": "Not found",
+    "El nombre es obligatorio": "The name is required",
+    "Cantidades inválidas": "Invalid quantities",
+    "Categoría/ubicación inválida": "Invalid category/location",
+    "El código ya pertenece a «{name}»": "That code already belongs to “{name}”",
+    "Sin coincidencias": "No matches",
+    "Movimiento inválido": "Invalid movement",
+    "Lote inválido": "Invalid batch",
+    "Lote no encontrado": "Batch not found",
+    "Fila «{name}»: {e}": "Row “{name}”: {e}",
+    # --- Campos propios ---
+    "Máximo {n} campos": "Maximum {n} fields",
+    "Definición de campo inválida": "Invalid field definition",
+    "Cada campo necesita un nombre": "Every field needs a name",
+    "Tipo de campo inválido: {t}": "Invalid field type: {t}",
+    "«{label}» necesita al menos una opción": "“{label}” needs at least one option",
+    "«{label}» debe ser un número": "“{label}” must be a number",
+    "«{label}» debe ser una fecha (AAAA-MM-DD)": "“{label}” must be a date (YYYY-MM-DD)",
+    "«{label}» debe ser una de: {opts}": "“{label}” must be one of: {opts}",
+    # --- Lista de compras ---
+    "Indica un artículo o una descripción": "Choose an item or enter a description",
+    "Cantidad inválida": "Invalid quantity",
+    "Marca al menos un artículo como comprado": "Check at least one item as bought",
+    "El servidor no tiene correo configurado": "The server has no email configured",
+    "La lista está vacía": "The list is empty",
+    "Estimado": "Estimated",
+    "Lista de compras": "Shopping list",
+    # --- Estados y avisos ---
+    "Agotado": "Out of stock",
+    "Bajo el mínimo ({q} {u})": "Below minimum ({q} {u})",
+    "Se agota en ~{n} día(s) según tu consumo": "Runs out in ~{n} day(s) at your usage rate",
+    " (sin contar {q} {u} vencido)": " (not counting {q} {u} expired)",
+    "{name}: {q} {u} vencido. Revisa y desecha si corresponde": "{name}: {q} {u} expired. Check it and discard if needed",
+    "{name}: {q} {u} vence {when} ({date})": "{name}: {q} {u} expires {when} ({date})",
+    "hoy": "today",
+    "mañana": "tomorrow",
+    "en {n} días": "in {n} days",
+    "{name}: {reason}. Sugerido: {q} {u}": "{name}: {reason}. Suggested: {q} {u}",
+    "{ws}: productos por vencer": "{ws}: items expiring soon",
+    "{ws}: avisos de inventario": "{ws}: inventory alerts",
+    "{ws}: hay que reabastecer": "{ws}: time to restock",
+    "{n} artículos: ": "{n} items: ",
+    "Abrir la app": "Open the app",
+    "Puedes desactivar estos correos en Ajustes → Mis notificaciones.":
+        "You can turn these emails off in Settings → My notifications.",
+}
+
+MONTHS = {
+    "es": ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
+    "en": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+}
+
+
+def lang() -> str:
+    return _current.get()
+
+
+def t(msg: str, **kw) -> str:
+    """Traduce `msg` al idioma activo y aplica los parámetros."""
+    s = EN.get(msg, msg) if _current.get() == "en" else msg
+    return s.format(**kw) if kw else s
+
+
+def normalize(value: Optional[str]) -> Optional[str]:
+    v = (value or "").strip().lower()[:2]
+    return v if v in LANGS else None
+
+
+def from_headers(x_lang: Optional[str], accept: Optional[str]) -> str:
+    """X-Lang (elegido en la app) > Accept-Language (navegador/sistema) > español."""
+    if normalize(x_lang):
+        return normalize(x_lang)
+    for part in (accept or "").split(","):
+        code = normalize(part.split(";")[0])
+        if code:
+            return code
+    return DEFAULT_LANG
+
+
+def set_lang(value: Optional[str]):
+    return _current.set(normalize(value) or DEFAULT_LANG)
+
+
+@contextmanager
+def use_lang(value: Optional[str]):
+    token = set_lang(value)
+    try:
+        yield
+    finally:
+        _current.reset(token)

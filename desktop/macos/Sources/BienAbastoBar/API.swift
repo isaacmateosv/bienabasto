@@ -95,9 +95,9 @@ enum APIError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unauthorized: return "La sesión expiró o fue cerrada. Vuelve a conectar."
+        case .unauthorized: return L("La sesión expiró o fue cerrada. Vuelve a conectar.")
         case .server(let m): return m
-        case .invalidURL: return "La dirección del servidor no es válida."
+        case .invalidURL: return L("La dirección del servidor no es válida.")
         }
     }
 }
@@ -126,6 +126,7 @@ struct APIClient {
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(I18n.lang, forHTTPHeaderField: "X-Lang")  // mensajes del servidor en el idioma del sistema
         req.setValue("BienAbastoBar/\(AppInfo.version) (macOS)", forHTTPHeaderField: "User-Agent")
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
@@ -137,7 +138,7 @@ struct APIClient {
         if code == 401 && token != nil { throw APIError.unauthorized }
         guard (200..<300).contains(code) else {
             let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
-            throw APIError.server(detail ?? "Error del servidor (\(code))")
+            throw APIError.server(detail ?? L("Error del servidor ({code})", ["code": code]))
         }
         return try Self.decoder.decode(T.self, from: data)
     }

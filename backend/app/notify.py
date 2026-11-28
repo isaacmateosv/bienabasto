@@ -15,7 +15,8 @@ from typing import List, Optional, Tuple
 
 from sqlmodel import Session, select
 
-from . import config
+from . import config, i18n
+from .i18n import t
 from .db import engine
 from .models import Alert, AppConfig, PushSubscription, User, Workspace
 
@@ -70,15 +71,17 @@ def _safe_email(to, subject, text, html=None):
         log.warning("Correo falló: %s", e)
 
 
-def email_html(title: str, lines: List[str], link_path: str = "/#/compras", link_label: str = "Abrir la app",
+def email_html(title: str, lines: List[str], link_path: str = "/#/compras", link_label: Optional[str] = None,
                link_url: Optional[str] = None) -> str:
+    link_label = link_label or t("Abrir la app")
     url = link_url or (config.APP_URL + link_path if config.APP_URL else "")
     btn = "background:#0f766e;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;display:inline-block"
     link = f'<p><a href="{escape(url)}" style="{btn}">{escape(link_label)}</a></p>' if url else ""
     items = "".join(f"<li style='margin:4px 0'>{escape(l)}</li>" for l in lines)
+    footer = t("Puedes desactivar estos correos en Ajustes → Mis notificaciones.")
     return (f"<div style='font-family:system-ui,sans-serif;max-width:560px'>"
             f"<h2 style='color:#0f766e'>{escape(title)}</h2><ul>{items}</ul>{link}"
-            f"<p style='color:#888;font-size:12px'>Puedes desactivar estos correos en Ajustes → Mis notificaciones.</p></div>")
+            f"<p style='color:#888;font-size:12px'>{escape(footer)}</p></div>")
 
 
 # ---------------- Web Push ----------------
@@ -144,46 +147,68 @@ def send_push(db: Session, subs: List[PushSubscription], payload: dict) -> int:
 
 # ---------------- Despacho de avisos ----------------
 
+def _title(ws: Workspace, kinds: set) -> str:
+    expiry = {"expiring", "expired"}
+    if kinds and kinds <= expiry:
+        return t("{ws}: productos por vencer", ws=ws.name)
+    if kinds & expiry:
+        return t("{ws}: avisos de inventario", ws=ws.name)
+    return t("{ws}: hay que reabastecer", ws=ws.name)
+
+
+def _messages(db: Session, ws: Workspace, alert_ids: List[int], test: bool) -> List[str]:
+    if test:
+        return [t("Mensaje de prueba ✅")]
+    from .logic import localized_messages
+    alerts = [a for a in (db.get(Alert, i) for i in alert_ids) if a]
+    texts = localized_messages(db, ws, alerts)
+    return [texts[a.id] for a in alerts]
+
+
 def _dispatch(ws_id: int, alert_ids: List[int], test: bool) -> None:
+    """Envía cada aviso en el idioma de quien lo recibe (webhook: idioma del espacio)."""
     with Session(engine) as db:
         ws = db.get(Workspace, ws_id)
         if not ws:
             return
-        kinds = set()
-        if test:
-            msgs = ["Mensaje de prueba ✅"]
-        else:
-            alerts = [a for a in (db.get(Alert, i) for i in alert_ids) if a]
-            msgs = [a.message for a in alerts]
-            kinds = {a.kind for a in alerts}
-        if not msgs:
-            return
-        expiry = {"expiring", "expired"}
-        if kinds and kinds <= expiry:
-            title = f"{ws.name}: productos por vencer"
-        elif kinds & expiry:
-            title = f"{ws.name}: avisos de inventario"
-        else:
-            title = f"{ws.name}: hay que reabastecer"
-        text = "\n".join(f"• {m}" for m in msgs)
+        kinds = set() if test else {a.kind for a in (db.get(Alert, i) for i in alert_ids) if a}
+
+        def content(lang):
+            with i18n.use_lang(lang):
+                msgs = _messages(db, ws, alert_ids, test)
+                return _title(ws, kinds), msgs
 
         if ws.webhook_url:
-            _post(ws.webhook_url, {
-                "text": f"{title}:\n{text}",  # Slack/Mattermost/Teams
-                "content": f"{title}:\n{text}",  # Discord
-                "workspace": ws.name, "messages": msgs,
-            })
+            title, msgs = content(ws.lang)
+            if msgs:
+                text = "\n".join(f"• {m}" for m in msgs)
+                _post(ws.webhook_url, {
+                    "text": f"{title}:\n{text}",  # Slack/Mattermost/Teams
+                    "content": f"{title}:\n{text}",  # Discord
+                    "workspace": ws.name, "messages": msgs,
+                })
 
+        users = db.exec(select(User).where(User.workspace_id == ws.id)).all()
         if config.smtp_enabled():
-            to = [u.email for u in db.exec(select(User).where(User.workspace_id == ws.id,
-                                                                User.email_alerts == True))]  # noqa: E712
-            if to:
-                _safe_email(to, title, text + (f"\n\n{config.APP_URL}/#/compras" if config.APP_URL else ""),
-                            email_html(title, msgs))
+            for lang in {u.lang for u in users if u.email_alerts}:
+                to = [u.email for u in users if u.email_alerts and u.lang == lang]
+                title, msgs = content(lang)
+                if to and msgs:
+                    text = "\n".join(f"• {m}" for m in msgs)
+                    with i18n.use_lang(lang):
+                        html = email_html(title, msgs)
+                    _safe_email(to, title, text + (f"\n\n{config.APP_URL}/#/compras" if config.APP_URL else ""), html)
 
+        user_lang = {u.id: u.lang for u in users}
         subs = db.exec(select(PushSubscription).where(PushSubscription.workspace_id == ws.id)).all()
-        body = msgs[0] if len(msgs) == 1 else f"{len(msgs)} artículos: " + "; ".join(m.split(":")[0] for m in msgs)
-        send_push(db, subs, {"title": title, "body": body[:240], "url": "/#/compras", "tag": f"ws-{ws.id}"})
+        for lang in {user_lang.get(s.user_id, ws.lang) for s in subs}:
+            group = [s for s in subs if user_lang.get(s.user_id, ws.lang) == lang]
+            title, msgs = content(lang)
+            if not msgs:
+                continue
+            with i18n.use_lang(lang):
+                body = msgs[0] if len(msgs) == 1 else t("{n} artículos: ", n=len(msgs)) + "; ".join(m.split(":")[0] for m in msgs)
+            send_push(db, group, {"title": title, "body": body[:240], "url": "/#/compras", "tag": f"ws-{ws.id}"})
 
 
 def send_alerts(ws: Workspace, alerts: List[Alert]) -> None:

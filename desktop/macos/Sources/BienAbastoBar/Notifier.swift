@@ -14,7 +14,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func setup() {
         guard let center else { return }
         center.delegate = self
-        let open = UNNotificationAction(identifier: "open", title: "Ver", options: [.foreground])
+        let open = UNNotificationAction(identifier: "open", title: L("Ver"), options: [.foreground])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: "alert", actions: [open], intentIdentifiers: [], options: []),
         ])

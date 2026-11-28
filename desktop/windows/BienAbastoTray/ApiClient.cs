@@ -1,3 +1,4 @@
+using static BienAbastoTray.I18n;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -48,6 +49,7 @@ public sealed class ApiClient
         using var req = new HttpRequestMessage(method ?? HttpMethod.Get, Url("/api" + path));
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         req.Headers.UserAgent.ParseAdd($"BienAbastoTray/{Version} (Windows)");
+        req.Headers.Add("X-Lang", I18n.Lang); // mensajes del servidor en el idioma de Windows
         if (Token != null) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
         if (body != null) req.Content = JsonContent.Create(body, options: Json);
 
@@ -58,15 +60,15 @@ public sealed class ApiClient
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
         {
-            throw new ApiException($"Sin conexión con el servidor ({e.Message})");
+            throw new ApiException(L("Sin conexión con el servidor ({e})", ("e", e.Message)));
         }
         using (resp)
         {
             if (resp.StatusCode == HttpStatusCode.Unauthorized && Token != null)
-                throw new ApiException("La sesión expiró o fue cerrada. Vuelve a conectar.", unauthorized: true);
+                throw new ApiException(L("La sesión expiró o fue cerrada. Vuelve a conectar."), unauthorized: true);
             if (!resp.IsSuccessStatusCode)
             {
-                string detail = $"Error del servidor ({(int)resp.StatusCode})";
+                string detail = L("Error del servidor ({code})", ("code", (int)resp.StatusCode));
                 try
                 {
                     using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));

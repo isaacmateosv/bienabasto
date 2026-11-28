@@ -1,3 +1,4 @@
+using static BienAbastoTray.I18n;
 namespace BienAbastoTray;
 
 // Subconjunto de la API REST del servidor (JSON en snake_case).
@@ -31,5 +32,5 @@ public static class Fmt
     public static string Qty(double x) =>
         Math.Abs(x - Math.Round(x)) < 1e-9 ? ((long)Math.Round(x)).ToString() : x.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
 
-    public static string Days(int n) => n < 0 ? "venció" : n == 0 ? "vence hoy" : n == 1 ? "vence mañana" : $"vence en {n} días";
+    public static string Days(int n) => n < 0 ? L("venció") : n == 0 ? L("vence hoy") : n == 1 ? L("vence mañana") : L("vence en {n} días", ("n", n));
 }

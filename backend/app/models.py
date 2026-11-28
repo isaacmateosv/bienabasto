@@ -46,6 +46,7 @@ class Workspace(SQLModel, table=True):
     # URL opcional que recibe un POST JSON por cada aviso (Slack, Discord, ntfy, n8n...)
     webhook_url: Optional[str] = None
     currency: str = "$"
+    lang: str = "es"  # idioma del espacio (webhook y valores por defecto)
     # Campos propios del espacio: [{"key","label","type","options","show_in_list"}]
     # type: text | number | date | select | bool
     field_defs: list = Field(default_factory=list, sa_column=Column(JSON))
@@ -61,6 +62,7 @@ class User(SQLModel, table=True):
     name: str
     password_hash: str
     role: str = "member"  # owner | member
+    lang: str = "es"  # idioma de la interfaz, correos y notificaciones (es | en)
     # Recibir avisos por correo (sólo si el servidor tiene SMTP configurado)
     email_alerts: bool = True
     created_at: datetime = Field(default_factory=now)

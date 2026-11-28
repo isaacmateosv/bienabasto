@@ -1,6 +1,6 @@
 /* Service worker: notificaciones push y caché básica para abrir la app sin conexión. */
-const CACHE = "bienabasto-v1";
-const SHELL = ["/", "/static/app.js", "/static/scanner.js", "/static/styles.css", "/static/icon.svg", "/static/manifest.json"];
+const CACHE = "bienabasto-v2";
+const SHELL = ["/", "/static/app.js", "/static/i18n.js", "/static/scanner.js", "/static/styles.css", "/static/icon.svg", "/static/manifest.json"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

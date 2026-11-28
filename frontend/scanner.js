@@ -12,6 +12,15 @@
 window.Scanner = (() => {
   const ZXING_URL = "https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js";
   let zxingPromise = null;
+  // Trasera en celulares; en computadoras usa la webcam. Más resolución = códigos pequeños legibles.
+  const VIDEO = { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+
+  /** Enfoque continuo si la cámara lo permite (muchas webcams lo traen apagado o fijo). */
+  function tuneFocus(stream) {
+    const track = stream.getVideoTracks()[0];
+    const caps = track?.getCapabilities?.() || {};
+    if (caps.focusMode?.includes("continuous")) track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+  }
 
   function loadZXing() {
     if (window.ZXing) return Promise.resolve(window.ZXing);
@@ -19,8 +28,8 @@ window.Scanner = (() => {
       const s = document.createElement("script");
       s.src = ZXING_URL;
       s.crossOrigin = "anonymous";
-      s.onload = () => (window.ZXing ? resolve(window.ZXing) : reject(new Error("ZXing no cargó")));
-      s.onerror = () => { zxingPromise = null; reject(new Error("No se pudo cargar el lector (¿sin internet?)")); };
+      s.onload = () => (window.ZXing ? resolve(window.ZXing) : reject(new Error(L("No se pudo cargar el lector (¿sin internet?)"))));
+      s.onerror = () => { zxingPromise = null; reject(new Error(L("No se pudo cargar el lector (¿sin internet?)"))); };
       document.head.appendChild(s);
     });
     return zxingPromise;
@@ -40,17 +49,16 @@ window.Scanner = (() => {
     root.className = "backdrop scanner";
     const camOk = window.isSecureContext && navigator.mediaDevices?.getUserMedia;
     root.innerHTML = `
-      <div class="card modal" role="dialog" aria-modal="true" aria-label="Escanear código">
-        <div class="row between"><h3 style="margin:0">${opts.title || "Escanear código"}</h3>
-          <button class="btn sm" data-close aria-label="Cerrar">✕</button></div>
+      <div class="card modal" role="dialog" aria-modal="true" aria-label="${L("Escanear código")}">
+        <div class="row between"><h3 style="margin:0">${opts.title || L("Escanear código")}</h3>
+          <button class="btn sm" data-close aria-label="${L("Cerrar")}">✕</button></div>
         ${camOk ? `<div class="scan-view"><video playsinline muted></video><div class="scan-frame"></div>
-          <div class="scan-status">Iniciando cámara…</div></div>`
-        : `<p class="hint" style="margin-top:12px">La cámara sólo funciona con HTTPS o en <b>localhost</b>.
-          Ábrela con el túnel o tu dominio para escanear; mientras, escribe el código.</p>`}
+          <div class="scan-status">${L("Iniciando cámara…")}</div></div>`
+        : `<p class="hint" style="margin-top:12px">${L("La cámara sólo funciona con HTTPS o en localhost. Ábrela con el túnel o tu dominio para escanear; mientras, escribe el código.")}</p>`}
         ${opts.hint ? `<p class="hint">${opts.hint}</p>` : ""}
         <form class="row" data-manual style="margin-top:12px">
-          <input name="code" placeholder="…o escribe / usa un lector USB" autocomplete="off" inputmode="numeric" style="flex:1">
-          <button class="btn primary">Usar</button></form>
+          <input name="code" placeholder="${L("…o escribe / usa un lector USB")}" autocomplete="off" inputmode="numeric" style="flex:1">
+          <button class="btn primary">${L("Usar")}</button></form>
       </div>`;
     document.body.appendChild(root);
 
@@ -82,11 +90,12 @@ window.Scanner = (() => {
       try {
         const detector = await nativeDetector();
         if (detector) {
-          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+          stream = await navigator.mediaDevices.getUserMedia({ video: VIDEO, audio: false });
+          tuneFocus(stream);
           if (done) return stop();
           video.srcObject = stream;
           await video.play();
-          status.textContent = "Apunta al código";
+          status.textContent = L("Apunta al código");
           timer = setInterval(async () => {
             if (done || video.readyState < 2) return;
             try {
@@ -95,21 +104,21 @@ window.Scanner = (() => {
             } catch (_) { /* cuadro no listo */ }
           }, 200);
         } else {
-          status.textContent = "Cargando lector…";
+          status.textContent = L("Cargando lector…");
           const ZXing = await loadZXing();
           if (done) return;
           reader = new ZXing.BrowserMultiFormatReader();
-          await reader.decodeFromConstraints({ video: { facingMode: { ideal: "environment" } } }, video, (res) => {
+          await reader.decodeFromConstraints({ video: VIDEO }, video, (res) => {
             if (res) found(res.getText());
           });
           if (done) return stop();
-          status.textContent = "Apunta al código";
+          status.textContent = L("Apunta al código");
         }
       } catch (err) {
         const denied = err && (err.name === "NotAllowedError" || err.name === "SecurityError");
-        status.textContent = denied ? "Permiso de cámara denegado. Actívalo en el navegador o escribe el código."
-          : err && err.name === "NotFoundError" ? "No se encontró una cámara. Escribe el código."
-          : (err && err.message) || "No se pudo abrir la cámara.";
+        status.textContent = denied ? L("Permiso de cámara denegado. Actívalo en el navegador o escribe el código.")
+          : err && err.name === "NotFoundError" ? L("No se encontró una cámara. Escribe el código.")
+          : (err && err.message) || L("No se pudo abrir la cámara.");
         status.classList.add("err");
       }
     })();

@@ -59,7 +59,7 @@ final class AppModel: ObservableObject {
         defer { busy = false }
         do {
             let device = Host.current().localizedName ?? "Mac"
-            let r = try await APIClient(baseURL: url, token: nil).login(email: email, password: password, device: "\(device) (barra de menú)")
+            let r = try await APIClient(baseURL: url, token: nil).login(email: email, password: password, device: "\(device) (\(L("barra de menú")))")
             serverURL = url.absoluteString
             self.email = email
             token = r.token
@@ -104,7 +104,7 @@ final class AppModel: ObservableObject {
             token = nil
             timer?.invalidate()
         } catch {
-            self.error = "Sin conexión con el servidor: \(error.localizedDescription)"
+            self.error = L("Sin conexión con el servidor: {e}", ["e": error.localizedDescription])
         }
     }
 
@@ -114,10 +114,10 @@ final class AppModel: ObservableObject {
         guard notifyNew, notificationsOn, !fresh.isEmpty, let ws = me?.workspace.name else { return }
         let expiry: Set<String> = ["expiring", "expired"]
         let kinds = Set(fresh.map(\.kind))
-        let title = kinds.isSubset(of: expiry) ? "\(ws): productos por vencer"
-            : kinds.isDisjoint(with: expiry) ? "\(ws): hay que reabastecer" : "\(ws): avisos de inventario"
+        let title = kinds.isSubset(of: expiry) ? L("{ws}: productos por vencer", ["ws": ws])
+            : kinds.isDisjoint(with: expiry) ? L("{ws}: hay que reabastecer", ["ws": ws]) : L("{ws}: avisos de inventario", ["ws": ws])
         let body = fresh.count == 1 ? fresh[0].message
-            : "\(fresh.count) avisos: " + fresh.prefix(4).map { $0.message.components(separatedBy: ":").first ?? "" }.joined(separator: ", ")
+            : L("{n} avisos: ", ["n": fresh.count]) + fresh.prefix(4).map { $0.message.components(separatedBy: ":").first ?? "" }.joined(separator: ", ")
         let path = kinds.isSubset(of: expiry) ? "/#/panel" : "/#/compras"
         Notifier.shared.post(title: title, body: body, path: path, id: "alerts-\(fresh.map(\.id).max() ?? 0)")
     }
@@ -144,7 +144,7 @@ final class AppModel: ObservableObject {
     func copyShoppingList() {
         let pending = shopping.filter { !$0.checked }
         var groups: [String: [ShoppingLine]] = [:]
-        for l in pending { groups[l.supplier ?? "Sin \(term("supplier").lowercased())", default: []].append(l) }
+        for l in pending { groups[l.supplier ?? L("Sin {x}", ["x": term("supplier").lowercased()]), default: []].append(l) }
         var text = "\(term("shopping_list")) – \(me?.workspace.name ?? "")\n"
         for (g, ls) in groups.sorted(by: { $0.key < $1.key }) {
             text += "\n\(g):\n" + ls.map { "- \($0.name ?? ""): \(fmtQty($0.quantity)) \($0.unit ?? "")" }.joined(separator: "\n") + "\n"
@@ -162,7 +162,7 @@ final class AppModel: ObservableObject {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
-            self.error = "No se pudo cambiar el inicio automático: \(error.localizedDescription)"
+            self.error = L("No se pudo cambiar el inicio automático: {e}", ["e": error.localizedDescription])
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }

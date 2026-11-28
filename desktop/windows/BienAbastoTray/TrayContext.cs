@@ -1,3 +1,4 @@
+using static BienAbastoTray.I18n;
 using System.Diagnostics;
 using System.Reflection;
 using Microsoft.Toolkit.Uwp.Notifications;
@@ -67,10 +68,10 @@ public sealed class TrayContext : ApplicationContext
     public async Task ConnectAsync(string server, string email, string password)
     {
         var url = ApiClient.Normalize(server);
-        if (url == null) { LastError = "La dirección del servidor no es válida."; return; }
+        if (url == null) { LastError = L("La dirección del servidor no es válida."); return; }
         try
         {
-            var r = await new ApiClient(url, null).LoginAsync(email, password, $"{Environment.MachineName} (bandeja de Windows)");
+            var r = await new ApiClient(url, null).LoginAsync(email, password, $"{Environment.MachineName} ({L("bandeja de Windows")})");
             Settings.ServerUrl = url.AbsoluteUri.TrimEnd('/');
             Settings.Email = email;
             Settings.Token = r.Token;
@@ -135,18 +136,18 @@ public sealed class TrayContext : ApplicationContext
         var expiry = new HashSet<string> { "expiring", "expired" };
         bool allExpiry = fresh.All(a => expiry.Contains(a.Kind));
         bool anyExpiry = fresh.Any(a => expiry.Contains(a.Kind));
-        string title = allExpiry ? $"{Me.Workspace.Name}: productos por vencer"
-            : anyExpiry ? $"{Me.Workspace.Name}: avisos de inventario" : $"{Me.Workspace.Name}: hay que reabastecer";
+        string title = allExpiry ? L("{ws}: productos por vencer", ("ws", Me.Workspace.Name))
+            : anyExpiry ? L("{ws}: avisos de inventario", ("ws", Me.Workspace.Name)) : L("{ws}: hay que reabastecer", ("ws", Me.Workspace.Name));
         string body = fresh.Count == 1 ? fresh[0].Message
-            : $"{fresh.Count} avisos: " + string.Join(", ", fresh.Take(4).Select(a => a.Message.Split(':')[0]));
+            : L("{n} avisos: ", ("n", fresh.Count)) + string.Join(", ", fresh.Take(4).Select(a => a.Message.Split(':')[0]));
         string path = allExpiry ? "/#/panel" : "/#/compras";
 
         new ToastContentBuilder()
             .AddArgument("path", path)
             .AddText(title)
             .AddText(body)
-            .AddButton(new ToastButton().SetContent("Ver").AddArgument("path", path))
-            .AddButton(new ToastButtonDismiss("Cerrar"))
+            .AddButton(new ToastButton().SetContent(L("Ver")).AddArgument("path", path))
+            .AddButton(new ToastButtonDismiss(L("Cerrar")))
             .Show();
     }
 
@@ -162,7 +163,7 @@ public sealed class TrayContext : ApplicationContext
         _currentIcon = TrayIcons.Render(Connected ? Badge : 0, urgent, Connected && LastError == null);
         _icon.Icon = _currentIcon;
         old?.Dispose();
-        string tip = !Connected ? "BienAbasto · sin conectar"
+        string tip = !Connected ? L("BienAbasto · sin conectar")
             : LastError != null ? "BienAbasto · " + LastError
             : $"{Me?.Workspace.Name ?? "BienAbasto"} · {Summary()}";
         _icon.Text = tip.Length > 127 ? tip[..127] : tip; // límite de Windows
@@ -170,15 +171,15 @@ public sealed class TrayContext : ApplicationContext
 
     private string Summary()
     {
-        if (_dash == null) return "cargando…";
+        if (_dash == null) return L("cargando…");
         var c = _dash.Counts;
         var parts = new List<string>();
-        if (c.Out > 0) parts.Add($"{c.Out} agotado{(c.Out == 1 ? "" : "s")}");
-        if (c.Low > 0) parts.Add($"{c.Low} bajo mínimo");
-        if (c.Forecast > 0) parts.Add($"{c.Forecast} por agotarse");
+        if (c.Out > 0) parts.Add(L(c.Out == 1 ? "{n} agotado" : "{n} agotados", ("n", c.Out)));
+        if (c.Low > 0) parts.Add(L("{n} bajo mínimo", ("n", c.Low)));
+        if (c.Forecast > 0) parts.Add(L("{n} por agotarse", ("n", c.Forecast)));
         int exp = (c.Expired ?? 0) + (c.Expiring ?? 0);
-        if (exp > 0) parts.Add($"{exp} por vencer");
-        return parts.Count == 0 ? "todo en orden ✓" : string.Join(" · ", parts);
+        if (exp > 0) parts.Add(L("{n} por vencer", ("n", exp)));
+        return parts.Count == 0 ? L("todo en orden ✓") : string.Join(" · ", parts);
     }
 
     private void BuildMenu()
@@ -195,37 +196,37 @@ public sealed class TrayContext : ApplicationContext
 
         if (!Connected)
         {
-            _menu.Items.Add(Item(LastError ?? "Sin conectar a un servidor", enabled: false));
-            _menu.Items.Add(Item("Conectar…", ShowSettings, bold: true));
+            _menu.Items.Add(Item(LastError ?? L("Sin conectar a un servidor"), enabled: false));
+            _menu.Items.Add(Item(L("Conectar…"), ShowSettings, bold: true));
         }
         else
         {
             _menu.Items.Add(Item(Me?.Workspace.Name ?? "BienAbasto", () => Open("/#/panel"), bold: true));
             _menu.Items.Add(Item(LastError != null ? "⚠ " + LastError : Summary(), enabled: false));
-            if (_lastUpdate is { } t) _menu.Items.Add(Item($"Actualizado {t:HH:mm}", enabled: false));
+            if (_lastUpdate is { } t) _menu.Items.Add(Item(L("Actualizado {t}", ("t", t.ToString("t"))), enabled: false));
 
             if (_dash?.Attention is { Count: > 0 } att)
             {
                 _menu.Items.Add(new ToolStripSeparator());
-                _menu.Items.Add(Header("Requieren atención"));
+                _menu.Items.Add(Header(L("Requieren atención")));
                 foreach (var it in att.Take(10))
                 {
                     string dot = it.Status.Level switch { "out" => "🔴", "low" => "🟠", _ => "🟡" };
                     _menu.Items.Add(Item($"{dot}  {it.Name} — {Fmt.Qty(it.Quantity)} {it.Unit}", () => Open("/#/inventario?f=need")));
                 }
-                if (att.Count > 10) _menu.Items.Add(Item($"y {att.Count - 10} más…", () => Open("/#/inventario?f=need")));
+                if (att.Count > 10) _menu.Items.Add(Item(L("y {n} más…", ("n", att.Count - 10)), () => Open("/#/inventario?f=need")));
             }
 
             if (_dash?.Expiring is { Count: > 0 } exp)
             {
                 _menu.Items.Add(new ToolStripSeparator());
-                _menu.Items.Add(Header("Por vencer"));
+                _menu.Items.Add(Header(L("Por vencer")));
                 foreach (var b in exp.Take(8))
                 {
                     var sub = Item($"{(b.Days < 0 ? "⛔" : "⏳")}  {b.Name} — {Fmt.Qty(b.Quantity)} {b.Unit}, {Fmt.Days(b.Days)}");
                     if (b.Days >= 0)
                         sub.DropDownItems.Add(Item($"{Term("consume")} 1", () => _ = ConsumeOneAsync(b)));
-                    sub.DropDownItems.Add(Item("Ver en el panel", () => Open("/#/panel")));
+                    sub.DropDownItems.Add(Item(L("Ver en el panel"), () => Open("/#/panel")));
                     _menu.Items.Add(sub);
                 }
             }
@@ -233,7 +234,7 @@ public sealed class TrayContext : ApplicationContext
             _menu.Items.Add(new ToolStripSeparator());
             int pending = _shopping.Count(l => !l.Checked);
             var shop = Item($"{Term("shopping_list")} ({pending})");
-            if (_shopping.Count == 0) shop.DropDownItems.Add(Item("No falta nada 🎉", enabled: false));
+            if (_shopping.Count == 0) shop.DropDownItems.Add(Item(L("No falta nada 🎉"), enabled: false));
             foreach (var l in _shopping)
             {
                 var li = Item($"{l.Name} — {Fmt.Qty(l.Quantity)} {l.Unit}", () => _ = ToggleAsync(l));
@@ -243,18 +244,18 @@ public sealed class TrayContext : ApplicationContext
             if (_shopping.Count > 0)
             {
                 shop.DropDownItems.Add(new ToolStripSeparator());
-                shop.DropDownItems.Add(Item("Copiar lista", CopyShoppingList));
+                shop.DropDownItems.Add(Item(L("Copiar lista"), CopyShoppingList));
             }
-            shop.DropDownItems.Add(Item("Abrir lista…", () => Open("/#/compras")));
+            shop.DropDownItems.Add(Item(L("Abrir lista…"), () => Open("/#/compras")));
             _menu.Items.Add(shop);
 
             _menu.Items.Add(new ToolStripSeparator());
-            _menu.Items.Add(Item("Abrir BienAbasto", () => Open("/#/panel")));
-            _menu.Items.Add(Item("Actualizar ahora", () => _ = RefreshAsync(notifyNew: false)));
+            _menu.Items.Add(Item(L("Abrir BienAbasto"), () => Open("/#/panel")));
+            _menu.Items.Add(Item(L("Actualizar ahora"), () => _ = RefreshAsync(notifyNew: false)));
         }
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(Item("Ajustes…", ShowSettings));
-        _menu.Items.Add(Item("Salir", ExitThread));
+        _menu.Items.Add(Item(L("Ajustes…"), ShowSettings));
+        _menu.Items.Add(Item(L("Salir"), ExitThread));
     }
 
     // ---------------- Acciones ----------------
@@ -287,7 +288,7 @@ public sealed class TrayContext : ApplicationContext
     private void CopyShoppingList()
     {
         var groups = _shopping.Where(l => !l.Checked)
-            .GroupBy(l => l.Supplier ?? $"Sin {Term("supplier").ToLowerInvariant()}")
+            .GroupBy(l => l.Supplier ?? L("Sin {x}", ("x", Term("supplier").ToLowerInvariant())))
             .OrderBy(g => g.Key);
         var text = $"{Term("shopping_list")} – {Me?.Workspace.Name}\r\n";
         foreach (var g in groups)

@@ -2,6 +2,7 @@
 
 <h1 align="center">BienAbasto</h1>
 <p align="center"><b>Siempre bien abastecido.</b> Inventario, lista de compras automática y avisos a tiempo, para cualquier negocio.</p>
+<p align="center"><b>Español</b> · <a href="README.en.md">English</a></p>
 
 [![CI](https://github.com/isaacmateosv/bienabasto/actions/workflows/ci.yml/badge.svg)](https://github.com/isaacmateosv/bienabasto/actions/workflows/ci.yml)
 [![Docker](https://github.com/isaacmateosv/bienabasto/actions/workflows/docker.yml/badge.svg)](https://github.com/isaacmateosv/bienabasto/pkgs/container/bienabasto)
@@ -11,6 +12,11 @@
 la lista de compras sola y te avisa a tiempo. Su núcleo no depende del giro: sirve igual para
 un hogar, un restaurante, una tienda o una oficina. Cada espacio solo personaliza la
 terminología, los catálogos y los parámetros.
+
+**Bilingüe (español / inglés):** cada persona elige su idioma con el selector (menú lateral, pantalla
+de acceso o *Ajustes → Mi cuenta*), y lo recibe también en sus correos y notificaciones. Las apps de
+escritorio siguen el idioma del sistema. Para agregar otro idioma basta con un diccionario más en
+[`frontend/i18n.js`](frontend/i18n.js) y [`backend/app/i18n.py`](backend/app/i18n.py).
 
 ## Qué hace
 
