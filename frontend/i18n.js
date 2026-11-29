@@ -251,6 +251,21 @@ const EN = {
   "Usuario: el «login SMTP» de Brevo. Contraseña: una clave SMTP. El remitente debe estar verificado en Brevo.":
     "Username: your Brevo “SMTP login”. Password: an SMTP key. The sender must be verified in Brevo.",
 
+  // Copias de seguridad y migración
+  "¿Vienes de otra instalación?": "Coming from another installation?",
+  "Sube tu copia (.json) o tu base de datos anterior (.db) y entra con tu cuenta de siempre.": "Upload your backup (.json) or your previous database (.db) and sign in with your usual account.",
+  "Restaurar una copia…": "Restore a backup…", "Restaurando…": "Restoring…",
+  "Listo: {users} usuario(s) y {items} artículo(s). Entra con tu correo y contraseña de siempre.": "Done: {users} user(s) and {items} item(s). Sign in with your usual email and password.",
+  "Copias de seguridad y migración": "Backups and migration",
+  "La copia lleva todos los datos del servidor: espacios, cuentas, artículos, historial, lotes, compras y estos ajustes. Sirve de respaldo y para mudarte a otro servidor: descárgala aquí y súbela en el nuevo, en su primera pantalla o en esta tarjeta.":
+    "The backup holds all the server's data: workspaces, accounts, items, history, batches, purchases and these settings. Use it as a backup or to move to another server: download it here and upload it on the new one, on its first screen or in this card.",
+  "Descargar copia": "Download backup", "Restaurar desde un archivo…": "Restore from a file…",
+  "Restaurar reemplaza todos los datos de este servidor. Acepta una copia (.json) o una base de datos de BienAbasto (.db); la de la versión sin Docker está en backend/data/bienabasto.db.":
+    "Restoring replaces all data on this server. It accepts a backup (.json) or a BienAbasto database (.db); the one from the version without Docker is in backend/data/bienabasto.db.",
+  "Copia descargada": "Backup downloaded", "REEMPLAZAR": "REPLACE", "Restauración cancelada": "Restore cancelled",
+  "Esto borra TODOS los datos de este servidor y los reemplaza por los de «{file}». No se puede deshacer; descarga antes una copia si la necesitas.\n\nEscribe {word} para continuar:":
+    "This deletes ALL data on this server and replaces it with the data in “{file}”. It can't be undone; download a backup first if you need one.\n\nType {word} to continue:",
+
   // Campos propios
   "Campos de los {items}": "Fields for {items}",
   "Datos extra que lleva cada {item} en este espacio. Se validan según su tipo, se pueden buscar y salen en el CSV. La caducidad no va aquí: se activa por {item} con «Controlar caducidad» y se lleva por lote.":

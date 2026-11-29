@@ -249,3 +249,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   .manual-toc b { width: 100%; }
   .manual-toc a { border: 1px solid var(--border); font-size: 13px; }
 }
+
+/* Restaurar en instalación nueva */
+.restore-offer { margin-top: 22px; padding: 14px 16px; border: 1px dashed var(--border-strong); border-radius: 12px;
+  display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.restore-offer .btn { margin-top: 4px; }

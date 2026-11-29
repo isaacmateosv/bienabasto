@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sqlmodel import Session as DB
 from sqlmodel import select
 
-from . import config, i18n, logic, notify
+from . import backup, config, i18n, logic, notify
 from .i18n import t
 from .auth import Ctx, current, hash_password, new_session, owner, server_admin, verify_password
 from .security import SecurityHeaders, guard_auth, limiter
@@ -203,6 +203,8 @@ def public_config(db: DB = Depends(get_db)):
     first_install = db.exec(select(Workspace)).first() is None
     return {
         "signup_enabled": config.get("ALLOW_SIGNUP") or first_install,
+        # Instalación nueva y vacía: se ofrece restaurar una copia (migrar desde otra instalación)
+        "can_restore": db.exec(select(User.id)).first() is None,
         "smtp_enabled": config.smtp_enabled(),
         "push_enabled": notify.push_available(),
     }
@@ -586,6 +588,49 @@ def _smtp_error(e: Exception) -> str:
     if isinstance(e, smtplib.SMTPSenderRefused):
         return t("el servidor rechazó el remitente; usa la misma dirección de la cuenta")
     return str(e)
+
+
+# ---------------- Copias de seguridad y migración ----------------
+
+def _backup_restore(data: bytes) -> dict:
+    try:
+        return backup.restore(backup.read_upload(data))
+    except backup.BackupError as e:
+        raise HTTPException(400, t(e.key, **e.kw))
+
+
+@app.get("/api/admin/backup")
+def download_backup(ctx: Ctx = Depends(server_admin)):
+    """Copia completa de todos los datos del servidor, para respaldar o mudarse a otra instalación."""
+    doc = backup.export_backup(os.getenv("APP_VERSION", "dev"))
+    name = f"bienabasto-copia-{date.today().isoformat()}.json"
+    log.info("Copia de seguridad descargada por %s", ctx.user.email)
+    return JSONResponse(doc, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/api/admin/restore")
+async def restore_backup(request: Request, confirm: str = "", ctx: Ctx = Depends(server_admin),
+                         db: DB = Depends(get_db)):
+    """Reemplaza TODOS los datos del servidor por los de una copia o base SQLite."""
+    if confirm != "replace":
+        raise HTTPException(400, "Confirma que quieres reemplazar todos los datos")
+    admin_email = ctx.user.email
+    db.close()  # suelta la conexión antes de reemplazar las tablas (SQLite bloquea si queda abierta)
+    summary = _backup_restore(await request.body())
+    log.warning("Datos restaurados desde una copia por %s: %s", admin_email, summary)
+    return summary
+
+
+@app.post("/api/setup/restore")
+async def restore_on_first_install(request: Request, db: DB = Depends(get_db)):
+    """Instalación nueva y vacía: restaurar una copia sin cuenta (igual que el primer registro)."""
+    guard_auth(request, "setup-restore")
+    if db.exec(select(User.id)).first() is not None:
+        raise HTTPException(403, "Este servidor ya tiene datos. Restaura desde Ajustes → Servidor.")
+    db.close()
+    summary = _backup_restore(await request.body())
+    log.warning("Instalación nueva restaurada desde una copia: %s", summary)
+    return summary
 
 
 # ---------------- Workspace / personalización ----------------

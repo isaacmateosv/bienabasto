@@ -146,6 +146,11 @@ username and an app password, and send a test email before saving.
 
 ## Administration
 
+**Backups and moving servers** (no terminal): under *Settings → Server* you download a backup with all
+the data and restore it on another server. A new, empty server offers to restore it on its first screen. It
+also accepts a previous installation's `.db` file directly, so you can move from SQLite to PostgreSQL
+without losing accounts, history or batches.
+
 ```bash
 docker compose exec app python -m app.cli reset-password user@example.com
 ```

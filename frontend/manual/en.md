@@ -205,6 +205,26 @@ The first person to sign up on the installation **runs the server** and sees the
 If a setting is defined in the server's `.env` file, it wins over the app and shows as locked
 with 🔒.
 
+### Backups and moving servers
+
+Under *Settings → Server → Backups and migration*:
+
+- **Download backup:** saves a file with **all** of the server's data (workspaces, accounts, items,
+  history, batches, purchases and settings). Keep it as a backup.
+- **Restore from a file:** replaces all data on this server with the data in a backup. You have to
+  type REPLACE to confirm, because it can't be undone.
+
+**To move to another server** (for example, from the version without Docker to Docker, or to a
+server on the internet):
+
+1. On your current server, press **Download backup**.
+2. Open the new server. Since it's empty, its first screen shows
+   **Coming from another installation?** → **Restore a backup…**
+3. Pick the file and sign in with your usual email and password.
+
+It also accepts the database file from a previous installation (`.db`) directly. In the version
+without Docker it's in `backend/data/bienabasto.db`.
+
 ## Troubleshooting
 
 **"Can't reach the server".** The server is off or you can't reach it. Make sure it's running and

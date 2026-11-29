@@ -204,6 +204,26 @@ La primera persona que se registra en la instalación **administra el servidor**
 Si algún ajuste está definido en el archivo `.env` del servidor, manda sobre la app y aparece
 bloqueado con 🔒.
 
+### Copias de seguridad y mudanza
+
+En *Ajustes → Servidor → Copias de seguridad y migración*:
+
+- **Descargar copia:** baja un archivo con **todos** los datos del servidor (espacios, cuentas,
+  artículos, historial, lotes, compras y ajustes). Guárdalo como respaldo.
+- **Restaurar desde un archivo:** reemplaza todos los datos de este servidor por los de una copia.
+  Pide escribir REEMPLAZAR para confirmar, porque no se puede deshacer.
+
+**Para mudarte a otro servidor** (por ejemplo, de la versión sin Docker a Docker, o a un servidor en
+internet):
+
+1. En el servidor de siempre, pulsa **Descargar copia**.
+2. Abre el servidor nuevo. Como está vacío, su primera pantalla muestra
+   **¿Vienes de otra instalación?** → **Restaurar una copia…**
+3. Elige el archivo y entra con tu correo y contraseña de siempre.
+
+También acepta directamente el archivo de base de datos de una instalación anterior (`.db`). En la
+versión sin Docker está en `backend/data/bienabasto.db`.
+
 ## Problemas frecuentes
 
 **«No se pudo conectar con el servidor».** El servidor está apagado o no lo alcanzas. Revisa que

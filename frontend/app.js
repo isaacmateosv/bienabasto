@@ -23,13 +23,13 @@ const daysText = (n) => (n < 0 ? L(n === -1 ? "venció hace 1 día" : "venció h
 
 // ---------- API ----------
 async function api(path, opts = {}) {
-  const headers = { "Content-Type": "application/json", "X-Lang": LANG };
+  const headers = { "Content-Type": opts.raw ? "application/octet-stream" : "application/json", "X-Lang": LANG };
   if (S.token) headers.Authorization = "Bearer " + S.token;
   let res;
   try {
     res = await fetch("/api" + path, {
       method: opts.method || "GET", headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      body: opts.raw !== undefined ? opts.raw : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
   } catch (e) {
     // fetch solo falla así sin respuesta: servidor apagado, sin red, túnel caído o página abierta como archivo.
@@ -154,11 +154,22 @@ async function renderAuth(mode = "login") {
         </form>
         ${mode === "login" && signup ? `<p class="auth-alt">${L("¿Primera vez?")} <button type="button" class="link-btn" data-go="new">${L("Crea tu espacio")}</button></p>`
           : mode !== "login" ? `<p class="auth-alt">${L("¿Ya tienes cuenta?")} <button type="button" class="link-btn" data-go="login">${L("Inicia sesión")}</button></p>` : ""}
+        ${S.cfg?.can_restore ? `<div class="restore-offer"><b>${L("¿Vienes de otra instalación?")}</b>
+          <span class="hint">${L("Sube tu copia (.json) o tu base de datos anterior (.db) y entra con tu cuenta de siempre.")}</span>
+          <label class="btn">${L("Restaurar una copia…")}<input type="file" id="setup-restore" accept=".json,.db,.sqlite,application/json" hidden></label></div>` : ""}
         <p class="auth-alt" style="margin-top:10px"><a href="#/ayuda" class="link-btn">📖 ${L("Manual de uso")}</a></p>
       </div>
     </main>
   </div>`;
   $$("[data-go]").forEach((b) => (b.onclick = () => renderAuth(b.dataset.go)));
+  if ($("#setup-restore")) $("#setup-restore").onchange = run(async (e) => {
+    const file = e.target.files[0]; e.target.value = ""; if (!file) return;
+    toast(L("Restaurando…"));
+    const r = await api("/setup/restore", { method: "POST", raw: file });
+    S.cfg = null;
+    await renderAuth("login");
+    toast(L("Listo: {users} usuario(s) y {items} artículo(s). Entra con tu correo y contraseña de siempre.", { users: r.users, items: r.items }));
+  });
   $$(".pw-toggle").forEach((b) => (b.onclick = () => {
     const i = b.previousElementSibling, show = i.type === "password";
     i.type = show ? "text" : "password";
@@ -1074,6 +1085,13 @@ async function renderServerSettings(box, onChange) {
         ${s.has_password && !locked("smtp_password") ? `<button type="button" class="btn sm danger" id="smtp-clear">${L("Borrar contraseña")}</button><span class="grow"></span>` : ""}
         <button type="button" class="btn" id="smtp-test">${L("Enviar correo de prueba")}</button>
       </div>
+      <h3>${L("Copias de seguridad y migración")}</h3>
+      <p class="hint" style="margin-top:-6px">${L("La copia lleva todos los datos del servidor: espacios, cuentas, artículos, historial, lotes, compras y estos ajustes. Sirve de respaldo y para mudarte a otro servidor: descárgala aquí y súbela en el nuevo, en su primera pantalla o en esta tarjeta.")}</p>
+      <div class="row" style="flex-wrap:wrap">
+        <button type="button" class="btn" id="backup-dl">⬇ ${L("Descargar copia")}</button>
+        <label class="btn danger">⬆ ${L("Restaurar desde un archivo…")}<input type="file" id="backup-up" accept=".json,.db,.sqlite,application/json" hidden></label>
+      </div>
+      <p class="hint">${L("Restaurar reemplaza todos los datos de este servidor. Acepta una copia (.json) o una base de datos de BienAbasto (.db); la de la versión sin Docker está en backend/data/bienabasto.db.")}</p>
       <h3>${L("Acceso")}</h3>
       <div class="form">
         <label class="full">${L("Dirección pública")}
@@ -1121,6 +1139,26 @@ async function renderServerSettings(box, onChange) {
       const r = await api("/admin/server/test-email", { method: "POST", body: body() });
       toast(L("Correo de prueba enviado a {email}. Si llegó, guarda los ajustes.", { email: r.sent_to }));
     } finally { e.target.disabled = false; e.target.textContent = L("Enviar correo de prueba"); }
+  });
+  $("#backup-dl", box).onclick = run(async () => {
+    const res = await fetch("/api/admin/backup", { headers: { Authorization: "Bearer " + S.token, "X-Lang": LANG } });
+    if (!res.ok) throw new Error(L("Error del servidor ({code})", { code: res.status }));
+    const name = (res.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "bienabasto-copia.json";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob()); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast(L("Copia descargada"));
+  });
+  $("#backup-up", box).onchange = run(async (e) => {
+    const file = e.target.files[0]; e.target.value = ""; if (!file) return;
+    const word = L("REEMPLAZAR");
+    const typed = prompt(L("Esto borra TODOS los datos de este servidor y los reemplaza por los de «{file}». No se puede deshacer; descarga antes una copia si la necesitas.\n\nEscribe {word} para continuar:", { file: file.name, word }));
+    if ((typed || "").trim().toUpperCase() !== word) return toast(L("Restauración cancelada"));
+    toast(L("Restaurando…"));
+    const r = await api("/admin/restore?confirm=replace", { method: "POST", raw: file });
+    S.token = null; S.me = null; localStorage.removeItem("token"); S.cfg = null;
+    await renderAuth("login");
+    toast(L("Listo: {users} usuario(s) y {items} artículo(s). Entra con tu correo y contraseña de siempre.", { users: r.users, items: r.items }));
   });
   if ($("#smtp-clear", box)) $("#smtp-clear", box).onclick = run(async () => {
     if (!confirm(L("¿Borrar la contraseña del correo? Dejarán de enviarse correos hasta que pongas otra."))) return;

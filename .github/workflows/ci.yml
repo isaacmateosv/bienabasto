@@ -65,3 +65,9 @@ jobs:
           for i in $(seq 1 30); do curl -fs http://localhost:8000/api/health && break; sleep 1; done
           python scripts/seed_demo.py http://localhost:8000
           curl -fs http://localhost:8000/api/health
+      - name: Migración desde la app (SQLite → PostgreSQL)
+        run: |
+          DATABASE_URL=sqlite:///./data/origen.db python -m uvicorn app.main:app --port 8001 &
+          for i in $(seq 1 30); do curl -fs http://localhost:8001/api/health && break; sleep 1; done
+          python scripts/seed_demo.py http://localhost:8001
+          python scripts/check_migration.py http://localhost:8000 data/origen.db

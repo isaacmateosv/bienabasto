@@ -287,6 +287,11 @@ manda sobre la app y ahí aparece bloqueada. Las principales:
 
 ## Administración
 
+- **Copias de seguridad y mudanza** (sin terminal): en *Ajustes → Servidor* se descarga una copia
+  con todos los datos y se restaura en otro servidor. Un servidor nuevo y vacío ofrece restaurarla
+  desde su primera pantalla. También acepta directamente el `.db` de una instalación anterior, así
+  se pasa de SQLite a PostgreSQL sin perder cuentas, historial ni lotes.
+
 - **Recuperar contraseña**: con correo configurado, desde *¿Olvidaste tu contraseña?* (el enlace
   vale 60 minutos y es de un solo uso). Sin correo, quien administra el servidor la restablece:
 

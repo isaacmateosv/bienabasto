@@ -56,6 +56,21 @@ EN = {
     "el servidor no respondió; revisa el puerto y la seguridad": "the server didn't respond; check the port and security",
     "el servidor rechazó el remitente; usa la misma dirección de la cuenta":
         "the server rejected the sender; use the same address as the account",
+    # --- Copias de seguridad ---
+    "El archivo está vacío": "The file is empty",
+    "El archivo es demasiado grande": "The file is too large",
+    "El archivo no es una base de datos de BienAbasto": "The file isn't a BienAbasto database",
+    "No se pudo leer el archivo de base de datos": "The database file couldn't be read",
+    "El archivo no es una copia de BienAbasto ni una base de datos SQLite":
+        "The file isn't a BienAbasto backup or a SQLite database",
+    "La copia es de una versión más nueva de BienAbasto; actualiza este servidor primero":
+        "The backup is from a newer version of BienAbasto; update this server first",
+    "La copia está dañada": "The backup is damaged",
+    "La copia no tiene usuarios": "The backup has no users",
+    "No se pudo restaurar la copia: {e}": "The backup couldn't be restored: {e}",
+    "Confirma que quieres reemplazar todos los datos": "Confirm that you want to replace all data",
+    "Este servidor ya tiene datos. Restaura desde Ajustes → Servidor.":
+        "This server already has data. Restore from Settings → Server.",
     # --- Espacio ---
     "El webhook debe ser una URL http(s)": "The webhook must be an http(s) URL",
     "Los días no pueden ser negativos": "Days cannot be negative",
