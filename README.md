@@ -35,7 +35,8 @@ escritorio siguen el idioma del sistema. Para agregar otro idioma basta con un d
 
 Además: historial de movimientos, compras anteriores, total estimado, valor del inventario,
 copiar la lista como texto o enviarla por correo, importar y exportar CSV, modo
-claro/oscuro, diseño móvil y app instalable (PWA) que abre sin conexión.
+claro/oscuro, diseño móvil y app instalable (PWA). Consultar el inventario y guardar cambios
+requiere conexión con el servidor.
 
 ### Reglas de reabastecimiento (iguales para cualquier giro)
 
@@ -125,12 +126,13 @@ mínimo → agotado).
 
 ### Personalización por giro (agnóstico al negocio)
 
-Al crear el espacio eliges una plantilla: **Genérico, Hogar, Restaurante, Tienda u
-Oficina**. La plantilla solo precarga la terminología (Artículo/Insumo/Producto, Lista de
+Al crear el espacio eliges una plantilla: **Genérico, Hogar, Restaurante, Tienda,
+Repostería / Pastelería u Oficina**. La plantilla precarga la terminología (Artículo/Insumo/Producto, Lista de
 compras/Orden de compra/Requisición…), las categorías, ubicaciones y unidades, los campos
 propios típicos, los parámetros de compra y los días de aviso de caducidad. Todo se edita
-después en **Ajustes**. Al cargar otra plantilla sobre un espacio existente se agregan sus
-campos sin borrar los tuyos. Para agregar un giro nuevo basta con una entrada en
+después en **Ajustes**. Al cargar otra plantilla sobre un espacio existente, se actualizan
+los términos predeterminados y se agregan las unidades, categorías, ubicaciones y campos que falten.
+Para agregar un giro nuevo basta con una entrada en
 [`backend/app/profiles.py`](backend/app/profiles.py).
 
 ## Apps de escritorio

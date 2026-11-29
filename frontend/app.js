@@ -5,9 +5,14 @@ const S = { token: localStorage.getItem("token"), me: null, cats: [], locs: [], 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const num = (x) => (x == null ? "" : Number.isInteger(+x) ? String(+x) : (+x).toLocaleString(LANG, { maximumFractionDigits: 3 }));
+const num = (x) => (x == null ? "" : (+x).toLocaleString(LOCALES[LANG], { maximumFractionDigits: 4, useGrouping: false }));
+const measuredUnit = (unit) => /^(g|kg|mg|lb|lbs|oz|l|ml|cl|dl|gramos?|kilogramos?|kilos?|libras?|onzas?|litros?|mililitros?|grams?|kilograms?|pounds?|ounces?|lit(er|re)s?|millilit(er|re)s?)$/i.test(unit.trim());
+function parseQuantity(value) {
+  const trimmed = value.trim();
+  return /^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(trimmed) ? Number(trimmed.replace(",", ".")) : NaN;
+}
 const T = (k) => (S.me?.workspace.terms || {})[k] || k;
-const money = (x) => (x == null ? "" : `${S.me.workspace.currency}${(+x).toLocaleString(LANG, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const money = (x) => (x == null ? "" : `${S.me.workspace.currency}${(+x).toLocaleString(LOCALES[LANG], { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const LEVEL_ES = { ok: "Bien", forecast: "Por agotarse", low: "Bajo mínimo", out: "Agotado", expiring: "Por vencer", expired: "Vencido" };
 const LEVEL = new Proxy({}, { get: (_, k) => L(LEVEL_ES[k] ?? String(k)) });
 const shortDate = (iso) => {
@@ -63,7 +68,7 @@ const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(
 // ---------- Idioma ----------
 function langSwitch(extra = "") {
   return `<div class="lang-switch ${extra}" role="group" aria-label="Idioma / Language">${Object.entries(LANGS).map(([k, name]) =>
-    `<button type="button" data-lang="${k}" aria-pressed="${k === LANG}" title="${name}" lang="${k}">${k.toUpperCase()}</button>`).join("")}</div>`;
+    `<button type="button" data-lang="${k}" aria-pressed="${k === LANG}" title="${name}" lang="${LOCALES[k]}">${k.toUpperCase()}</button>`).join("")}</div>`;
 }
 
 async function changeLang(lang) {
@@ -305,36 +310,37 @@ function itemMeta(it) {
 }
 
 function itemRow(it) {
-  const step = 1; // −/+ mueven de uno en uno; tocar la cantidad permite escribirla exacta
+  const exact = measuredUnit(it.unit);
+  const consume = exact ? T("consume") : `${T("consume")} 1 ${it.unit}`;
+  const add = exact || it.track_expiry ? L("Agregar") : L("Agregar {q} {u}", { q: 1, u: it.unit });
   return `<div class="card item" data-id="${it.id}">
     <div class="info" data-edit="${it.id}">
       <div class="name">${esc(it.name)} ${it.status.level !== "ok" ? statusPill(it.status) : ""} ${expiryPill(it.status)}</div>
       <div class="meta">${itemMeta(it)}</div>
       ${stockBar(it)}
     </div>
-    <button class="btn icon" data-mv="out" data-id="${it.id}" data-step="${step}" aria-label="${esc(T("consume"))} ${esc(it.name)}" title="${esc(T("consume"))}">−</button>
+    <button class="btn icon" data-mv="out" data-id="${it.id}" aria-label="${esc(consume)} · ${esc(it.name)}" title="${esc(consume)}">−</button>
     <button class="qty qty-btn" data-set="${it.id}" title="${L("Escribir cantidad exacta")}" aria-label="${L("Cantidad de {name}: {q} {u}. Tocar para cambiar", { name: esc(it.name), q: num(it.quantity), u: esc(it.unit) })}">${num(it.quantity)}<small>${esc(it.unit)}</small></button>
-    <button class="btn icon" data-mv="in" data-id="${it.id}" data-step="${step}" aria-label="${L("Agregar {name}", { name: esc(it.name) })}" title="${L("Agregar")}">+</button>
+    <button class="btn icon" data-mv="in" data-id="${it.id}" aria-label="${esc(add)} · ${esc(it.name)}" title="${esc(add)}">+</button>
   </div>`;
 }
 
 function bindItemRows(root, reload) {
   $$("[data-mv]", root).forEach((b) => (b.onclick = run(async () => {
     const it = S.items.find((i) => i.id === +b.dataset.id);
-    // Para artículos con caducidad, agregar pide la fecha del lote
-    if (b.dataset.mv === "in" && it?.track_expiry) return scanSheet(it, reload, { focusExpiry: true });
+    const kind = b.dataset.mv;
+    if (measuredUnit(it.unit) || (kind === "in" && it.track_expiry)) return scanSheet(it, reload, { kind });
     b.disabled = true;
-    await api(`/items/${b.dataset.id}/movements`, { method: "POST", body: { kind: b.dataset.mv, amount: +b.dataset.step } });
-    await reload(); pollAlerts();
+    try {
+      await api(`/items/${it.id}/movements`, { method: "POST", body: { kind, amount: 1 } });
+      await reload(); pollAlerts();
+    } finally {
+      b.disabled = false;
+    }
   })));
   $$("[data-set]", root).forEach((b) => (b.onclick = run(async () => {
     const it = S.items.find((i) => i.id === +b.dataset.set);
-    const v = prompt(L("¿Cuánto {name} hay ahora? ({u})", { name: it.name, u: it.unit }), num(it.quantity));
-    if (v == null || v.trim() === "") return;
-    const q = Number(v.replace(",", "."));
-    if (!(q >= 0)) return toast(L("Cantidad inválida"), true);
-    await api(`/items/${it.id}/movements`, { method: "POST", body: { kind: "adjust", amount: q } });
-    await reload(); pollAlerts();
+    scanSheet(it, reload, { kind: "adjust" });
   })));
   $$("[data-edit]", root).forEach((el) => (el.onclick = () => openItemModal(S.items.find((i) => i.id === +el.dataset.edit), reload)));
 }
@@ -354,7 +360,7 @@ function openItemModal(it, reload, preset = {}) {
   const isNew = !it;
   it = it || { name: "", unit: S.me.workspace.units[0] || "pz", quantity: 0, min_quantity: 1, target_quantity: 0, pack_size: 1, custom: {}, ...preset };
   const opt = (list, sel) => `<option value="">—</option>` + list.map((o) => `<option value="${o.id}" ${o.id === sel ? "selected" : ""}>${esc(o.name)}</option>`).join("");
-  const units = [...new Set([...(S.me.workspace.units || []), it.unit])];
+  const units = [...new Set([...(S.me.workspace.units || []), "g", "kg", it.unit])];
   const defs = fieldDefs();
   const defKeys = new Set(defs.map((d) => d.key));
   const custom = Object.entries(it.custom || {}).filter(([k]) => !defKeys.has(k));  // campos libres
@@ -364,16 +370,17 @@ function openItemModal(it, reload, preset = {}) {
       <label class="full">${L("Nombre")}<input name="name" value="${esc(it.name)}" required></label>
       <label>${esc(T("category"))}<select name="category_id">${opt(S.cats, it.category_id)}</select></label>
       <label>${esc(T("location"))}<select name="location_id">${opt(S.locs, it.location_id)}</select></label>
-      <label>${L("Unidad")}<input name="unit" list="units" value="${esc(it.unit)}" required><datalist id="units">${units.map((u) => `<option value="${esc(u)}">`).join("")}</datalist></label>
-      <label>${L("Existencia actual")}<input name="quantity" type="number" step="any" min="0" value="${it.quantity}"></label>
-      <label>${L("Mínimo (punto de reorden)")}<input name="min_quantity" type="number" step="any" min="0" value="${it.min_quantity}">
+      <label>${L("Unidad de medida")}<input name="unit" list="units" value="${esc(it.unit)}" required><datalist id="units">${units.map((u) => `<option value="${esc(u)}">`).join("")}</datalist>
+        <div class="hint">${L("Usa unidades para contar, g para gramos o kg para kilogramos. Usa la misma medida para todas las cantidades del artículo.")}</div></label>
+      <label>${L("Existencia actual")} <span data-unit></span><input name="quantity" type="number" step="any" min="0" inputmode="decimal" value="${it.quantity}"></label>
+      <label>${L("Mínimo (punto de reorden)")} <span data-unit></span><input name="min_quantity" type="number" step="any" min="0" inputmode="decimal" value="${it.min_quantity}">
         <div class="hint">${L("Al llegar aquí se agrega a la lista.")}</div></label>
-      <label>${L("Nivel ideal")}<input name="target_quantity" type="number" step="any" min="0" value="${it.target_quantity}">
+      <label>${L("Nivel ideal")} <span data-unit></span><input name="target_quantity" type="number" step="any" min="0" inputmode="decimal" value="${it.target_quantity}">
         <div class="hint">${L("Cuánto quieres tener tras {verb}. 0 = el doble del mínimo.", { verb: esc(T("restock").toLowerCase()) })}</div></label>
-      <label>${L("Se compra en múltiplos de")}<input name="pack_size" type="number" step="any" min="0.0001" value="${it.pack_size}">
-        <div class="hint">${L("Ej. 12 si viene por docena.")}</div></label>
+      <label>${L("Se compra en múltiplos de")} <span data-unit></span><input name="pack_size" type="number" step="any" min="0.0001" inputmode="decimal" value="${it.pack_size}">
+        <div class="hint">${L("Ejemplos: 12 unidades por docena, 500 g por bolsa o 0,5 kg por bolsa.")}</div></label>
       <label>${esc(T("supplier"))}<input name="supplier" value="${esc(it.supplier || "")}"></label>
-      <label>${L("Costo unitario")}<input name="unit_cost" type="number" step="any" min="0" value="${it.unit_cost ?? ""}"></label>
+      <label>${L("Costo por unidad de medida")} <span data-unit></span><input name="unit_cost" type="number" step="any" min="0" inputmode="decimal" value="${it.unit_cost ?? ""}"></label>
       <label>${L("Días de entrega")}<input name="lead_time_days" type="number" min="0" value="${it.lead_time_days ?? ""}" placeholder="${S.me.workspace.default_lead_time_days} ${L("(general)")}"></label>
       <label>${L("Código de barras / SKU")}<span class="row" style="flex-wrap:nowrap;margin-top:4px">
         <input name="code" value="${esc(it.code || "")}" style="margin:0">
@@ -402,6 +409,12 @@ function openItemModal(it, reload, preset = {}) {
     </div>`, (root, close) => {
     $("#cancel", root).onclick = close;
     const form = $("#item-form", root);
+    const showUnit = () => {
+      const unit = form.unit.value.trim();
+      $$("[data-unit]", form).forEach((label) => { label.textContent = unit ? `(${unit})` : ""; });
+    };
+    form.unit.oninput = showUnit;
+    showUnit();
     const lookup = run(async (auto = false) => {
       const code = form.code.value.trim();
       if (!code) return auto || toast(L("Escribe o escanea un código primero"));
@@ -424,11 +437,14 @@ function openItemModal(it, reload, preset = {}) {
     $("#item-form", root).onsubmit = run(async (ev) => {
       ev.preventDefault();
       const f = Object.fromEntries(new FormData(ev.target));
+      const unit = f.unit.trim();
+      if (!unit) return toast(L("Escribe una unidad de medida"), true);
+      if (!isNew && unit !== it.unit && !confirm(L("¿Cambiar de {old} a {new}? Las cantidades guardadas conservarán su valor numérico.", { old: it.unit, new: unit }))) return;
       const custom = {};
       $$("#custom .row", root).forEach((r) => { const [k, v] = $$("input", r).map((i) => i.value.trim()); if (k) custom[k] = v; });
       $$("[data-fk]", root).forEach((i) => { custom[i.dataset.fk] = i.type === "checkbox" ? i.checked : i.value; });
       const body = {
-        name: f.name, code: f.code || null, unit: f.unit, supplier: f.supplier || null, notes: f.notes || null,
+        name: f.name, code: f.code || null, unit, supplier: f.supplier || null, notes: f.notes || null,
         category_id: f.category_id ? +f.category_id : null, location_id: f.location_id ? +f.location_id : null,
         quantity: +f.quantity || 0, min_quantity: +f.min_quantity || 0, target_quantity: +f.target_quantity || 0,
         pack_size: +f.pack_size || 1, unit_cost: f.unit_cost === "" ? null : +f.unit_cost,
@@ -517,45 +533,62 @@ function bindContinuous(root, mode) {
 
 function scanSheet(item, reload, opts = {}) {
   const st = item.status;
+  const { kind } = opts;
+  const expiry = item.track_expiry && (!kind || kind === "in");
+  const exact = measuredUnit(item.unit);
+  const amount = kind === "adjust" ? num(item.quantity) : exact ? "" : kind === "in" && expiry ? num(Math.max(1, item.pack_size)) : 1;
+  const actions = { out: T("consume"), in: L("Agregar"), adjust: L("Guardar existencia") };
   modal(`
     <h3 style="margin-bottom:4px">${esc(item.name)} ${st.level !== "ok" ? statusPill(st) : ""} ${expiryPill(st)}</h3>
-    <div class="hint">${L("Hay")} <b>${num(item.quantity)} ${esc(item.unit)}</b>${item.min_quantity ? L(" · mínimo {q}", { q: num(item.min_quantity) }) : ""}${item.code ? ` · ${esc(item.code)}` : ""}${st.next_expiry ? L(" · el más próximo vence {date}", { date: shortDate(st.next_expiry) }) : ""}</div>
-    <div class="sheet-qty">
-      <button class="btn icon" type="button" data-d="-1" aria-label="${L("Menos")}">−</button>
-      <input id="amt" type="number" step="any" min="0" inputmode="decimal" value="${opts.focusExpiry && item.pack_size > 1 ? item.pack_size : 1}" aria-label="${L("Cantidad")}">
-      <button class="btn icon" type="button" data-d="1" aria-label="${L("Más")}">+</button>
+    <div class="hint">${L("Hay")} <b>${num(item.quantity)} ${esc(item.unit)}</b>${item.min_quantity ? L(" · mínimo {q}", { q: `${num(item.min_quantity)} ${esc(item.unit)}` }) : ""}${item.code ? ` · ${esc(item.code)}` : ""}${st.next_expiry ? L(" · el más próximo vence {date}", { date: shortDate(st.next_expiry) }) : ""}</div>
+    <div class="sheet-qty ${exact || kind ? "sheet-qty-single" : ""}">
+      ${!exact && !kind ? `<button class="btn icon" type="button" data-d="-1" aria-label="${L("Menos")}">−</button>` : ""}
+      <label>${L(kind === "adjust" ? "Existencia actual" : "Cantidad")} (${esc(item.unit)})
+        <input id="amt" inputmode="decimal" value="${amount}"></label>
+      ${!exact && !kind ? `<button class="btn icon" type="button" data-d="1" aria-label="${L("Más")}">+</button>` : ""}
     </div>
-    ${item.track_expiry ? `<div class="form" style="margin-bottom:12px">
+    ${expiry ? `<div class="form" style="margin-bottom:12px">
       <label>${L("Caduca (para «Agregar»)")}<input id="exp" type="date" min="${todayISO()}"></label>
       <label>${L("Lote (opcional)")}<input id="lot"></label></div>` : ""}
-    <div class="sheet-actions">
+    ${kind ? `<div class="actions"><button class="btn" id="cancel">${L("Cancelar")}</button><button class="btn primary" data-k="${kind}">${esc(actions[kind])}</button></div>` : `<div class="sheet-actions">
       <button class="btn" data-k="out">${esc(T("consume"))}</button>
       <button class="btn primary" data-k="in">${L("Agregar")}</button>
       <button class="btn" data-k="adjust" title="${L("La cantidad escrita pasa a ser la existencia")}">${L("Hay esto")}</button>
     </div>
     <button class="btn sm danger" data-k="waste" style="margin-top:8px" title="${L("Se tiró, venció o se echó a perder: no cuenta como consumo")}">${L("Registrar merma")}</button>
     ${continuousToggle("inventory")}
-    <div class="actions"><button class="btn sm" id="edit">${L("Editar {item}", { item: esc(T("item").toLowerCase()) })}</button><span class="grow"></span><button class="btn" id="cancel">${L("Cerrar")}</button></div>`,
+    <div class="actions"><button class="btn sm" id="edit">${L("Editar {item}", { item: esc(T("item").toLowerCase()) })}</button><span class="grow"></span><button class="btn" id="cancel">${L("Cerrar")}</button></div>`}`,
   (root, close) => {
     const amt = $("#amt", root);
-    if (opts.focusExpiry && $("#exp", root)) $("#exp", root).focus(); else amt.select();
-    $$("[data-d]", root).forEach((b) => (b.onclick = () => { amt.value = Math.max(0, (+amt.value || 0) + +b.dataset.d); }));
-    bindContinuous(root, "inventory");
+    amt.focus();
+    amt.select();
+    $$("[data-d]", root).forEach((b) => (b.onclick = () => { amt.value = num(Math.max(0, (parseQuantity(amt.value) || 0) + +b.dataset.d)); }));
     $("#cancel", root).onclick = close;
-    $("#edit", root).onclick = () => { close(); openItemModal(item, reload); };
-    $$("[data-k]", root).forEach((b) => (b.onclick = run(async () => {
-      const q = +amt.value;
-      if (!(q >= 0) || (q === 0 && b.dataset.k !== "adjust")) return toast(L("Cantidad inválida"), true);
+    if (!kind) {
+      bindContinuous(root, "inventory");
+      $("#edit", root).onclick = () => { close(); openItemModal(item, reload); };
+    }
+    const buttons = $$("[data-k]", root);
+    if (kind) amt.onkeydown = (event) => { if (event.key === "Enter") buttons[0].click(); };
+    buttons.forEach((b) => (b.onclick = run(async () => {
+      const q = parseQuantity(amt.value);
+      if (!Number.isFinite(q) || (b.dataset.k !== "adjust" && q < 0.0001)) return toast(L("Cantidad inválida"), true);
       const body = { kind: b.dataset.k, amount: q };
       if (b.dataset.k === "in" && $("#exp", root)) {
         body.expires_on = $("#exp", root).value || null;
         body.lot = $("#lot", root).value || null;
         if (!body.expires_on && !confirm(L("¿Agregar sin fecha de caducidad? Podrás fecharlo después en la ficha."))) return;
       }
-      const r = await api(`/items/${item.id}/movements`, { method: "POST", body });
+      buttons.forEach((button) => { button.disabled = true; });
+      let r;
+      try {
+        r = await api(`/items/${item.id}/movements`, { method: "POST", body });
+      } finally {
+        buttons.forEach((button) => { button.disabled = false; });
+      }
       close(); toast(L("{name}: ahora hay {q} {u}", { name: item.name, q: num(r.quantity), u: item.unit }));
       await reload?.(); pollAlerts();
-      if (keepScanning("inventory")) startScan(reload, "inventory");
+      if (!kind && keepScanning("inventory")) startScan(reload, "inventory");
     })));
   });
 }
@@ -656,14 +689,14 @@ async function viewPanel(el) {
       <div class="list">${d.expiring.map((e) => `<div class="card line">
         <div class="grow"><div class="name">${esc(e.name)} <span class="pill ${e.days < 0 ? "out" : "forecast"}">${e.days < 0 ? L("Vencido") : shortDate(e.expires_on)}</span></div>
           <div class="hint">${num(e.quantity)} ${esc(e.unit)} · ${daysText(e.days)}${e.lot ? ` · lote ${esc(e.lot)}` : ""}</div></div>
-        ${e.days >= 0 ? `<button class="btn sm" data-use="${e.batch_id}" data-item="${e.item_id}">${esc(T("consume"))} 1</button>` : ""}
+        ${e.days >= 0 ? `<button class="btn sm" data-use="${e.batch_id}" data-item="${e.item_id}" data-amount="${Math.min(1, e.quantity)}">${esc(T("consume"))} ${num(Math.min(1, e.quantity))} ${esc(e.unit)}</button>` : ""}
         <button class="btn sm danger" data-discard="${e.batch_id}" data-label="${esc(L("{q} {u} de {name}", { q: num(e.quantity), u: e.unit, name: e.name }))}">${L("Desechar")}</button></div>`).join("")}</div>` : ""}
     <div class="row between"><h2>${L("Requieren atención")}</h2>${d.attention.length ? `<a class="btn sm primary" href="#/compras">${L("Ver {list} →", { list: esc(T("shopping_list").toLowerCase()) })}</a>` : ""}</div>
     <div class="list" id="att">${d.attention.length ? d.attention.map(itemRow).join("") : d.total ? `<div class="card empty"><b>${L("Todo en orden ✓")}</b>${L("No hay nada que {verb} por ahora.", { verb: esc(T("restock").toLowerCase()) })}</div>` : `<div class="card empty"><b>${L("Aún no tienes {items}", { items: esc(T("items").toLowerCase()) })}</b>${L("Empieza agregando lo que tienes.")}<br><br><a class="btn primary" href="#/inventario">${L("Ir a {items}", { items: esc(T("items").toLowerCase()) })}</a></div>`}</div>
     ${S.alerts.length ? `<h2>${L("Avisos")}</h2><div class="card"><table><tbody>${S.alerts.slice(0, 15).map((a) => `<tr><td><span class="pill ${a.kind}">${LEVEL[a.kind] || a.kind}</span></td><td>${esc(a.message)}</td><td class="num hint">${fmtDate(a.created_at)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   bindItemRows(el, () => viewPanel(el));
   $$("[data-use]", el).forEach((b) => (b.onclick = run(async () => {
-    await api(`/items/${b.dataset.item}/movements`, { method: "POST", body: { kind: "out", amount: 1, batch_id: +b.dataset.use } });
+    await api(`/items/${b.dataset.item}/movements`, { method: "POST", body: { kind: "out", amount: +b.dataset.amount, batch_id: +b.dataset.use } });
     toast(L("Registrado")); pollAlerts(); viewPanel(el);
   })));
   $$("[data-discard]", el).forEach((b) => (b.onclick = run(async () => {
@@ -762,7 +795,7 @@ async function viewShopping(el) {
     const line = (l) => `<div class="card line ${l.checked ? "checked" : ""}">
       <input type="checkbox" data-chk="${l.id}" ${l.checked ? "checked" : ""} aria-label="${L("Comprado: {name}", { name: esc(l.name) })}">
       <div class="grow"><div class="name">${esc(l.name)}</div>
-        <div class="hint">${l.source === "manual" ? L("Agregado a mano") : esc(l.reason || "")}${l.stock != null ? L(" · hay {q}", { q: num(l.stock) }) : ""}${l.est_cost ? ` · ${money(l.est_cost)}` : ""}</div>
+        <div class="hint">${l.source === "manual" ? L("Agregado a mano") : esc(l.reason || "")}${l.stock != null ? L(" · hay {q}", { q: `${num(l.stock)} ${esc(l.unit || "")}`.trim() }) : ""}${l.est_cost ? ` · ${money(l.est_cost)}` : ""}</div>
         ${l.checked && l.track_expiry ? `<label class="hint row" style="margin-top:4px;flex-wrap:nowrap">${L("Caduca")} <input type="date" data-lexp="${l.id}" value="${l.expires_on || ""}" min="${todayISO()}" style="width:auto;padding:3px 6px"></label>` : ""}</div>
       <input class="q" type="number" step="any" min="0.0001" value="${l.quantity}" data-q="${l.id}" aria-label="${L("Cantidad de {name}", { name: esc(l.name) })}">
       <span class="hint" style="min-width:40px">${esc(l.unit || "")}</span>
@@ -923,7 +956,8 @@ async function viewSettings(el) {
       S.me = { user: S.me.user, workspace: r.workspace }; toast(L("Ajustes guardados")); shell();
     });
     $$("[data-profile]", el).forEach((b) => (b.onclick = run(async () => {
-      if (!confirm(L("¿Usar la terminología y unidades de «{name}»? No se borra ningún dato.", { name: profiles[b.dataset.profile].label }))) return;
+      if (!confirm(L("¿Aplicar la plantilla «{name}»? Actualiza los nombres predeterminados y agrega unidades, categorías, ubicaciones y campos.",
+        { name: profiles[b.dataset.profile].label }))) return;
       const r = await api(`/workspace/apply-profile/${b.dataset.profile}`, { method: "POST" });
       S.me = { user: S.me.user, workspace: r.workspace }; toast(L("Plantilla aplicada")); shell();
     })));
@@ -1208,7 +1242,7 @@ async function renderMyNotifications(box) {
 function fmtDate(s) {
   if (!s) return "";
   const d = new Date(s.endsWith("Z") || s.includes("+") ? s : s + "Z");
-  return d.toLocaleString(LANG, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString(LOCALES[LANG], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 // ---------- Manual de uso (frontend/manual/<idioma>.md) ----------

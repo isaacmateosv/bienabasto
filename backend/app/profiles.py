@@ -5,8 +5,6 @@ artículos, ubicaciones, categorías y unidades. Estas plantillas únicamente
 precargan la terminología y catálogos iniciales; todo es editable después.
 Para agregar un giro nuevo basta con añadir una entrada aquí.
 """
-from typing import Dict, Set
-
 from .i18n import DEFAULT_LANG, LANGS
 
 BASE_TERMS = {
@@ -88,6 +86,29 @@ PROFILES = {
                           {"label": "Sale price", "type": "number", "show_in_list": True},
                           {"label": "Size / variant", "type": "text"}]},
     },
+    "reposteria": {
+        "coverage_days": 7, "lead_time_days": 1, "expiry_warning_days": 3,
+        "es": {"label": "Repostería / Pastelería",
+               "terms": {"item": "Insumo", "items": "Insumos"},
+               "units": ["g", "kg", "unid.", "ml", "L", "caja", "paquete"],
+               "categories": ["Harinas y almidones", "Azúcares y endulzantes", "Lácteos y huevos",
+                              "Chocolate y coberturas", "Leudantes y saborizantes", "Decoración", "Empaques"],
+               "locations": ["Despensa", "Refrigeradora", "Congelador", "Zona de empaque"],
+               "fields": [{"label": "Marca", "type": "text"},
+                          {"label": "Alérgenos", "type": "text"},
+                          {"label": "Conservación", "type": "select",
+                           "options": ["Ambiente", "Refrigerado", "Congelado"]}]},
+        "en": {"label": "Baking / Pastry",
+               "terms": {"item": "Supply", "items": "Supplies"},
+               "units": ["g", "kg", "pcs", "ml", "L", "box", "pack"],
+               "categories": ["Flours and starches", "Sugars and sweeteners", "Dairy and eggs",
+                              "Chocolate and coatings", "Leavening and flavorings", "Decorations", "Packaging"],
+               "locations": ["Pantry", "Refrigerator", "Freezer", "Packing area"],
+               "fields": [{"label": "Brand", "type": "text"},
+                          {"label": "Allergens", "type": "text"},
+                          {"label": "Storage conditions", "type": "select",
+                           "options": ["Room temperature", "Refrigerated", "Frozen"]}]},
+    },
     "oficina": {
         "coverage_days": 30, "lead_time_days": 2, "expiry_warning_days": 7,
         "es": {"label": "Oficina",
@@ -121,25 +142,12 @@ def profile_fields(profile: str, lang: str = DEFAULT_LANG) -> list:
     return normalize_defs(content(profile, lang).get("fields", []))
 
 
-def _all_defaults() -> Dict[str, Set[str]]:
-    """Todos los valores predeterminados de cada término, en cualquier giro e idioma."""
-    out: Dict[str, Set[str]] = {}
-    for lang in LANGS:
-        for key in PROFILES:
-            for k, v in profile_terms(key, lang).items():
-                out.setdefault(k, set()).add(v)
-    return out
-
-
-DEFAULT_TERM_VALUES = _all_defaults()
+def term_overrides(profile: str, stored: dict) -> dict:
+    defaults = [profile_terms(profile, lang) for lang in LANGS]
+    return {key: value for key, value in (stored or {}).items()
+            if value and all(value != terms.get(key) for terms in defaults)}
 
 
 def localized_terms(profile: str, stored: dict, lang: str) -> dict:
-    """Términos en el idioma pedido. Un término guardado que coincide con algún valor
-    predeterminado (de cualquier idioma) se considera no personalizado y se traduce;
-    lo que el espacio personalizó se respeta tal cual."""
-    terms = profile_terms(profile, lang)
-    for k, v in (stored or {}).items():
-        if v and v not in DEFAULT_TERM_VALUES.get(k, set()):
-            terms[k] = v
-    return terms
+    """Traduce los términos de la plantilla activa y respeta los nombres personalizados."""
+    return {**profile_terms(profile, lang), **term_overrides(profile, stored)}

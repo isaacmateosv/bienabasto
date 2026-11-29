@@ -14,12 +14,12 @@ A **workspace** is a shared inventory: your home, your business or your office.
 
 1. Open the app and choose **Create workspace**.
 2. Enter your name, email and a password (twice, at least 8 characters).
-3. Name the workspace (for example "Home") and pick a **template**: Home, Restaurant, Store,
+3. Name the workspace and pick a **template**: Home, Restaurant, Store, Baking / Pastry,
    Office or Generic.
 
-The template only preloads the words, categories, locations and units typical of that kind of
-place (for example "Ingredients" and "Walk-in cooler" for a restaurant). You can change everything
-later.
+The template preloads terminology, catalogs and initial settings. **Baking / Pastry** includes
+categories for flour, chocolate and packaging, storage areas such as a pantry and refrigerator,
+and fields for brand, allergens and storage conditions. You can change everything later.
 
 ### Join an existing workspace
 
@@ -34,8 +34,8 @@ Your choice is also used for your emails and notifications.
 ### Install it as an app
 
 On your phone, open the app in the browser and use **Add to Home Screen** (Safari: the Share
-button; Chrome: the ⋮ menu). It opens like any other app and keeps working if the connection drops
-for a moment.
+button; Chrome: the ⋮ menu). It opens like any other app. Viewing inventory or saving changes
+requires a connection to the server.
 
 ## Your inventory
 
@@ -48,7 +48,7 @@ Under **Items**, press **+ New** (or **📷 Scan** to start from the barcode). W
 | **Current stock** | How much you have now. |
 | **Minimum (reorder point)** | When stock reaches this amount, the item goes on the shopping list. |
 | **Target level** | How much you want to have after you shop. Leave it at 0 to use twice the minimum. |
-| **Bought in multiples of** | For example 12 if it comes by the dozen; the list rounds to full packs. |
+| **Bought in multiples of** | How much comes in one pack, in the item's unit. The list suggests whole packs. |
 | **Lead time (days)** | How long it takes to arrive after you order it. 0 if you shop yourself. |
 | **Barcode / SKU** | To find it by scanning. The lookup button fetches the name from Open Food Facts. |
 | **Track expiry** | Keeps expiry dates by batch (see [Expiry and batches](#expiry-and-batches)). |
@@ -56,10 +56,19 @@ Under **Items**, press **+ New** (or **📷 Scan** to start from the barcode). W
 There's also category, location, unit, supplier, unit cost, notes and your workspace's
 [custom fields](#custom-fields).
 
+**By count or by weight.** Pick one unit per item for stock, minimum, target, stock movements
+and shopping. For example, track eggs in **pcs** (12 per dozen) and flour in **g** (750 in stock,
+300 minimum, 1,000 target and 500 per bag). To track the flour in **kg**, enter **0.75**, **0.3**,
+**1** and **0.5**, respectively. Cost is also per chosen unit. Changing g to kg only changes the label.
+
 ### Day to day
 
-- **−** when you use something and **+** when you restock.
-- **Tap the quantity** to type it exactly.
+- **−** when you use something and **+** when you restock. For grams or kilograms, enter how much
+  you moved. For an item tracked by count, each tap moves one piece. An incoming batch with expiry
+  tracking opens the form to record its details.
+- **Tap the quantity** to enter how much is left in total. If you use 125 g, tap **−** and enter
+  **125**. If you weigh what remains and find 625 g, tap the quantity and enter **625**.
+  In this form, you can type decimals with a comma or a period.
 - **Tap an item** to edit it, see its history or delete it (its history is kept).
 - Search by name, code or any field, and filter by category, location or status.
 
@@ -75,7 +84,7 @@ down is recorded as usage, so the forecast improves even if you only count now a
 
 The **📷 Scan** button opens the camera. When it recognizes a code:
 
-- **If you already have it:** a quick card appears with **−**, **+**, **Set to this** (sets the
+- **If you already have it:** a quick card appears with **Use**, **Add**, **Set to this** (sets the
   typed quantity) and **Record waste**. With "Keep scanning afterwards" you can go through several
   products in a row.
 - **If it doesn't exist:** you can create a new item with that code or assign it to one you already
@@ -153,7 +162,9 @@ The workspace admin can change:
 - **General:** name, currency, how often you shop, lead time, days used to calculate usage, expiry
   warning, units and workspace language.
 - **Terminology:** what things are called in your line of work ("Item", "Ingredient",
-  "Product"…), or load another template. No data is deleted.
+  "Product"…), or load another template. Applying one updates default terms and adds missing
+  units, categories, locations and fields. Shared catalog entries use the workspace language
+  and can be edited.
 - **Categories and locations:** add, rename or remove.
 - **Members:** the invite code and a button to generate a new one (the old one stops working).
 - **Import / export CSV:** to move your inventory to or from a spreadsheet.

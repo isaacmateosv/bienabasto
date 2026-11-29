@@ -3,7 +3,8 @@
  * Para agregar un idioma: un diccionario más y su código en LANGS. */
 "use strict";
 
-const LANGS = { es: "Español", en: "English" };
+const LANGS = { es: "Español (Ecuador)", en: "English" };
+const LOCALES = { es: "es-EC", en: "en" };
 
 const MONTHS = {
   es: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
@@ -16,13 +17,13 @@ let LANG = (() => {
   if (saved && LANGS[saved]) return saved;
   return (navigator.language || "es").toLowerCase().startsWith("es") ? "es" : "en";
 })();
-document.documentElement.lang = LANG;
+document.documentElement.lang = LOCALES[LANG];
 
 function setLang(lang) {
   if (!LANGS[lang]) return;
   LANG = lang;
   localStorage.setItem("lang", lang);
-  document.documentElement.lang = lang;
+  document.documentElement.lang = LOCALES[lang];
 }
 
 const EN = {
@@ -110,8 +111,18 @@ const EN = {
   "Cantidad de {name}: {q} {u}. Tocar para cambiar": "Quantity of {name}: {q} {u}. Tap to change",
   "Agregar {name}": "Add {name}", "¿Cuánto {name} hay ahora? ({u})": "How much {name} is there now? ({u})",
   "Cantidad inválida": "Invalid quantity",
+  "Agregar {q} {u}": "Add {q} {u}",
+  "Guardar existencia": "Save stock",
 
   // Ficha del artículo
+  "Unidad de medida": "Unit of measure",
+  "Usa unidades para contar, g para gramos o kg para kilogramos. Usa la misma medida para todas las cantidades del artículo.":
+    "Use pcs to count individual items, g for grams or kg for kilograms. Use the same unit for all quantities of this item.",
+  "Ejemplos: 12 unidades por docena, 500 g por bolsa o 0,5 kg por bolsa.": "Examples: 12 pieces per dozen, 500 g per bag or 0.5 kg per bag.",
+  "Costo por unidad de medida": "Cost per unit of measure",
+  "Escribe una unidad de medida": "Enter a unit of measure",
+  "¿Cambiar de {old} a {new}? Las cantidades guardadas conservarán su valor numérico.":
+    "Change from {old} to {new}? Saved quantities will keep their numeric values.",
   "Existencia actual": "Current stock", "Mínimo (punto de reorden)": "Minimum (reorder point)",
   "Al llegar aquí se agrega a la lista.": "At this level it's added to the list.", "Nivel ideal": "Target level",
   "Cuánto quieres tener tras {verb}. 0 = el doble del mínimo.": "How much you want after you {verb}. 0 = twice the minimum.",
@@ -207,7 +218,8 @@ const EN = {
   "Navegadores y apps de escritorio (barra de menú de macOS, bandeja de Windows) conectados a tu cuenta.":
     "Browsers and desktop apps (macOS menu bar, Windows tray) signed in to your account.",
   "Sesión: {email}": "Session: {email}", "Cerrar sesión": "Sign out", "Ajustes guardados": "Settings saved",
-  "¿Usar la terminología y unidades de «{name}»? No se borra ningún dato.": "Use the terminology and units of “{name}”? No data is deleted.",
+  "¿Aplicar la plantilla «{name}»? Actualiza los nombres predeterminados y agrega unidades, categorías, ubicaciones y campos.":
+    "Apply the “{name}” template? This updates default terms and adds units, categories, locations and fields.",
   "Plantilla aplicada": "Template applied", "El código anterior dejará de funcionar. ¿Continuar?": "The previous code will stop working. Continue?",
   "Mensaje de prueba enviado": "Test message sent", "¿Eliminar? Los artículos asignados quedarán sin asignar.": "Delete? Assigned items will be left unassigned.",
   "Nuevo nombre": "New name", "Contraseña actualizada; se cerraron tus otras sesiones": "Password updated; your other sessions were signed out",

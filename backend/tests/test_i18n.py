@@ -1,4 +1,5 @@
 """Idiomas: la API responde en el idioma pedido y cada persona recibe avisos en el suyo."""
+import pytest
 from fastapi.testclient import TestClient
 
 from app import config, notify
@@ -73,6 +74,79 @@ def test_switching_language_and_localized_alerts():
     assert r.json()["user"]["lang"] == "en"
     c.headers["X-Lang"] = "en"
     assert c.get("/api/alerts").json()[0]["message"].startswith("Leche: Out of stock")
+
+
+@pytest.mark.parametrize(
+    ("language", "label", "location", "category", "piece", "reason"),
+    [
+        ("es-EC", "Repostería / Pastelería", "Refrigeradora", "Harinas y almidones",
+         "unid.", "Bajo el mínimo (0,5 kg)"),
+        ("en", "Baking / Pastry", "Refrigerator", "Flours and starches",
+         "pcs", "Below minimum (0.5 kg)"),
+    ],
+)
+def test_baking_workspace_purchases_by_weight_and_count(language, label, location, category, piece, reason):
+    c = client(language)
+    assert c.get("/api/profiles").json()["reposteria"]["label"] == label
+    ws = register(c, f"baking-{language}@x.com", profile="reposteria")["workspace"]
+    assert {"g", "kg", piece} <= set(ws["units"])
+    assert location in {row["name"] for row in c.get("/api/locations").json()}
+    assert category in {row["name"] for row in c.get("/api/categories").json()}
+    examples = [
+        ({"name": "Harina", "unit": "g", "quantity": 750, "min_quantity": 300,
+          "target_quantity": 1000, "pack_size": 500}, 500, 250, 1000, 1250),
+        ({"name": "Chocolate", "unit": "kg", "quantity": 0.75, "min_quantity": 0.5,
+          "target_quantity": 1, "pack_size": 0.25}, 0.5, 0.25, 0.75, 1),
+        ({"name": "Huevos", "unit": piece, "quantity": 12, "min_quantity": 6,
+          "target_quantity": 24, "pack_size": 12}, 2, 10, None, 10),
+    ]
+    expected_stock, expected_lines = {}, {}
+    for data, amount, remaining, to_buy, final in examples:
+        created = c.post("/api/items", json=data)
+        assert created.status_code == 200, created.text
+        item_id = created.json()["id"]
+        used = c.post(f"/api/items/{item_id}/movements", json={"kind": "out", "amount": amount}).json()
+        assert used["quantity"] == remaining
+        if data["unit"] == "kg":
+            assert used["status"]["reason"] == reason
+        if to_buy is not None:
+            expected_lines[item_id] = (to_buy, data["unit"])
+        expected_stock[item_id] = final
+
+    lines = c.get("/api/shopping").json()["lines"]
+    assert {line["item_id"]: (line["quantity"], line["unit"]) for line in lines} == expected_lines
+    for line in lines:
+        assert c.patch(f"/api/shopping/lines/{line['id']}", json={"checked": True}).status_code == 200
+    assert c.post("/api/shopping/complete").status_code == 200
+    assert {item["id"]: item["quantity"] for item in c.get("/api/items").json()} == expected_stock
+
+
+def test_apply_baking_template_preserves_custom_workspace_settings():
+    c = client("es-EC")
+    register(c, "custom-baking@x.com", profile="generico")
+    assert c.put("/api/workspace", json={
+        "terms": {"item": "Producto", "supplier": "Distribuidor"},
+        "units": ["docena"],
+        "expiry_warning_days": 8,
+        "field_defs": [{"label": "Calibre", "type": "number"}],
+    }).status_code == 200
+    custom_category = c.post("/api/categories", json={"name": "Chocolate y coberturas"}).json()
+    c.headers["X-Lang"] = "en"
+    for _ in range(2):
+        response = c.post("/api/workspace/apply-profile/reposteria")
+        assert response.status_code == 200, response.text
+        ws = response.json()["workspace"]
+        assert ws["terms"]["item"] == "Producto"
+        assert ws["terms"]["items"] == "Supplies"
+        assert ws["terms"]["supplier"] == "Distribuidor"
+        assert {"docena", "g", "unid."} <= set(ws["units"])
+        assert ws["expiry_warning_days"] == 8
+        assert {f["label"] for f in ws["field_defs"]} == {"Calibre", "Marca", "Alérgenos", "Conservación"}
+    assert [row["id"] for row in c.get("/api/categories").json()
+            if row["name"] == custom_category["name"]] == [custom_category["id"]]
+    locations = [row["name"] for row in c.get("/api/locations").json()]
+    assert locations.count("Refrigeradora") == 1
+    assert "Principal" in locations
 
 
 def test_notifications_in_each_recipients_language(monkeypatch):

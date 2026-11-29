@@ -14,11 +14,13 @@ Un **espacio** es un inventario compartido: tu casa, tu negocio o tu oficina.
 
 1. Abre la app y elige **Crear espacio**.
 2. Escribe tu nombre, correo y una contraseña (dos veces, mínimo 8 caracteres).
-3. Ponle nombre al espacio (por ejemplo «Casa») y elige una **plantilla**: Hogar, Restaurante,
-   Tienda, Oficina o Genérico.
+3. Ponle nombre al espacio y elige una **plantilla**: Hogar, Restaurante, Tienda, Repostería /
+   Pastelería, Oficina o Genérico.
 
-La plantilla solo precarga palabras, categorías, ubicaciones y unidades típicas de ese giro (por
-ejemplo, «Insumos» y «Cámara fría» en un restaurante). Puedes cambiar todo después.
+La plantilla precarga la terminología, los catálogos y los ajustes iniciales del giro. En
+**Repostería / Pastelería** encontrarás categorías como harinas, chocolate y empaques,
+ubicaciones como despensa y refrigeradora, y campos para marca, alérgenos y conservación.
+Puedes cambiar todo después.
 
 ### Unirte a un espacio que ya existe
 
@@ -33,8 +35,8 @@ El selector **ES / EN** está en la pantalla de acceso, en el menú lateral y en
 ### Instalarla como app
 
 En el celular, abre la app en el navegador y usa **Agregar a pantalla de inicio** (Safari: botón
-Compartir; Chrome: menú ⋮). Se abre como una app más y funciona aunque se caiga la conexión por un
-momento.
+Compartir; Chrome: menú ⋮). Se abre como una app más. Consultar el inventario o guardar cambios
+requiere conexión con el servidor.
 
 ## Tu inventario
 
@@ -48,7 +50,7 @@ importante:
 | **Existencia actual** | Cuánto tienes ahora. |
 | **Mínimo (punto de reorden)** | Al llegar a esta cantidad, el artículo entra a la lista de compras. |
 | **Nivel ideal** | Cuánto quieres tener después de comprar. Si lo dejas en 0, se usa el doble del mínimo. |
-| **Se compra en múltiplos de** | Por ejemplo 12 si viene por docena; la lista redondea a paquetes completos. |
+| **Se compra en múltiplos de** | Cantidad por empaque, en la unidad del artículo. La lista sugiere paquetes completos. |
 | **Días de entrega** | Cuánto tarda en llegar desde que lo pides. 0 si compras tú mismo. |
 | **Código de barras / SKU** | Para encontrarlo escaneando. El botón de búsqueda trae el nombre desde Open Food Facts. |
 | **Controlar caducidad** | Lleva fechas de vencimiento por lote (ver [Caducidad y lotes](#caducidad-y-lotes)). |
@@ -56,10 +58,20 @@ importante:
 También hay categoría, ubicación, unidad, proveedor, costo unitario, notas y los
 [campos propios](#campos-propios) de tu espacio.
 
+**Por piezas o por peso.** Elige una unidad por artículo y úsala para la existencia, el mínimo,
+el nivel ideal, las entradas, las salidas y las compras. Por ejemplo, registra huevos en **pz**
+(12 por docena) y harina en **g** (750 de existencia, 300 de mínimo, 1 000 de ideal y 500 por bolsa).
+Si registras la harina en **kg**, escribe **0,75**, **0,3**, **1** y **0,5**, respectivamente.
+El costo también va por la unidad elegida. Cambiar de g a kg solo cambia la etiqueta.
+
 ### El día a día
 
-- **−** cuando usas algo y **+** cuando repones.
-- **Toca la cantidad** para escribirla exacta.
+- **−** cuando usas algo y **+** cuando repones. Para gramos o kilos, escribe cuánto moviste.
+  En un artículo por piezas, cada toque mueve una pieza. Si la entrada controla caducidad,
+  se abre la ficha para registrar el lote.
+- **Toca la cantidad** para escribir cuánto queda en total. Si usaste 125 g, usa **−**
+  y escribe **125**. Si pesaste lo que quedó y son 625 g, toca el número y escribe **625**.
+  En esta ficha puedes escribir decimales con coma o punto.
 - **Toca un artículo** para editarlo, ver su historial o eliminarlo (el historial se conserva).
 - Busca por nombre, código o cualquier campo, y filtra por categoría, ubicación o estado.
 
@@ -75,7 +87,7 @@ registra como consumo, así el pronóstico mejora aunque solo cuentes de vez en 
 
 El botón **📷 Escanear** abre la cámara. Al reconocer un código:
 
-- **Si ya lo tienes:** aparece una ficha rápida con **−**, **+**, **Hay esto** (fija la cantidad
+- **Si ya lo tienes:** aparece una ficha rápida con **Usar**, **Agregar**, **Hay esto** (fija la cantidad
   escrita) y **Registrar merma**. Con «Seguir escaneando después» puedes pasar varios productos
   seguidos.
 - **Si no existe:** puedes crear un artículo nuevo con ese código o asignarlo a uno que ya tienes.
@@ -149,7 +161,9 @@ Quien administra el espacio puede cambiar:
 - **General:** nombre, moneda, cada cuántos días compras, días de entrega, días para calcular el
   consumo, aviso de caducidad, unidades e idioma del espacio.
 - **Terminología:** cómo se llaman las cosas en tu giro («Artículo», «Insumo», «Producto»…), o
-  cargar otra plantilla. No se borra ningún dato.
+  cargar otra plantilla. Al aplicarla, la app actualiza los nombres predeterminados y agrega las
+  unidades, categorías, ubicaciones y campos que falten. Los datos compartidos se crean en el
+  idioma del espacio y se pueden editar.
 - **Categorías y ubicaciones:** agregar, renombrar o quitar.
 - **Miembros:** el código de invitación y el botón para generar otro (el anterior deja de
   funcionar).

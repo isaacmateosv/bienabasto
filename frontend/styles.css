@@ -121,7 +121,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   background: rgba(0,0,0,.55); font-size: 13px; }
 .scan-status.err { background: rgba(185,28,28,.85); }
 .scanner { z-index: 70; }
-.sheet-qty { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; margin: 14px 0; }
+.sheet-qty { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: end; margin: 14px 0; }
+.sheet-qty-single { grid-template-columns: minmax(0, 1fr); }
 .sheet-qty input { text-align: center; font-size: 20px; font-weight: 700; }
 .sheet-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .sheet-actions .btn { justify-content: center; padding: 12px 8px; }

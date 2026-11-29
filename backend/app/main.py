@@ -29,7 +29,7 @@ from .models import (Alert, AppConfig, Batch, Category, Item, Location, Movement
                      ShoppingLine,
                      ShoppingList, User, Workspace, now, utc)
 from .fields import FieldError, clean_custom, normalize_defs
-from .profiles import PROFILES, content, localized_terms, profile_fields, profile_terms
+from .profiles import PROFILES, content, localized_terms, profile_fields, profile_terms, term_overrides
 
 log = logging.getLogger("bienabasto")
 CHECK_INTERVAL = int(os.getenv("ALERT_CHECK_MINUTES", "60")) * 60
@@ -669,18 +669,27 @@ def update_workspace(data: WorkspaceIn, ctx: Ctx = Depends(owner), db: DB = Depe
 
 @app.post("/api/workspace/apply-profile/{profile}")
 def apply_profile(profile: str, ctx: Ctx = Depends(owner), db: DB = Depends(get_db)):
-    """Cambia la terminología/unidades a otro giro (no borra datos)."""
+    """Aplica los términos de la plantilla y agrega sus catálogos al espacio."""
     if profile not in PROFILES:
         raise HTTPException(400, "Plantilla desconocida")
     ws = db.get(Workspace, ctx.ws.id)
-    lang = i18n.lang()
-    ws.profile, ws.terms, ws.units = profile, profile_terms(profile, lang), content(profile, lang)["units"]
-    # Agrega los campos típicos del giro que aún no existan (no borra los propios)
-    have = {d["label"].lower() for d in ws.field_defs or []}
-    extra = [d for d in profile_fields(profile, lang) if d["label"].lower() not in have]
+    lang = ws.lang or i18n.DEFAULT_LANG
+    template = content(profile, lang)
+    custom_terms = term_overrides(ws.profile, ws.terms)
+    ws.profile = profile
+    ws.terms = {**profile_terms(profile, lang), **custom_terms}
+    ws.units = list(dict.fromkeys([*(ws.units or []), *template["units"]]))
+    fields = ws.field_defs or []
+    have = {d["label"].casefold() for d in fields}
+    extra = [d for d in profile_fields(profile, lang) if d["label"].casefold() not in have]
     if extra:
-        ws.field_defs = normalize_defs(list(ws.field_defs or []) + extra, ws.field_defs or [])
-    ws.expiry_warning_days = PROFILES[profile].get("expiry_warning_days", ws.expiry_warning_days)
+        try:
+            ws.field_defs = normalize_defs(fields + extra, fields)
+        except FieldError as e:
+            raise HTTPException(400, str(e))
+    for model, names in ((Category, template["categories"]), (Location, template["locations"])):
+        existing = {name.casefold() for name in db.exec(select(model.name).where(model.workspace_id == ws.id))}
+        db.add_all([model(workspace_id=ws.id, name=name) for name in names if name.casefold() not in existing])
     db.add(ws)
     db.commit()
     db.refresh(ws)

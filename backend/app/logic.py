@@ -52,7 +52,8 @@ def today() -> date:
 
 
 def fmt(x: float) -> str:
-    return str(int(x)) if float(x).is_integer() else f"{x:g}"
+    value = str(int(x)) if float(x).is_integer() else str(x)
+    return value.replace(".", ",") if i18n.lang() == "es" else value
 
 
 def fmt_date(d: date) -> str:

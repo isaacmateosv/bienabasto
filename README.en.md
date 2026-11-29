@@ -33,8 +33,9 @@ the system language.
 | Share it with family or the team | Multiple users per workspace, joined with an invite code |
 
 Also: movement history, past purchases, estimated total, inventory value, copy or email the list, CSV
-import/export, light/dark mode, mobile-first design, an installable PWA that opens offline, and native
-**menu bar (macOS) and system tray (Windows)** apps.
+import/export, light/dark mode, mobile-first design, an installable PWA, and native
+**menu bar (macOS) and system tray (Windows)** apps. Viewing inventory and saving changes
+requires a connection to the server.
 
 ### Restocking rules (the same for any business)
 
@@ -51,10 +52,11 @@ Suggested quantity = target level − stock, rounded to the nearest pack size (n
 
 ### Business templates
 
-When creating a workspace you pick a template: **Generic, Home, Restaurant, Store or Office**, in Spanish or
-English. It only preloads terminology (Item/Ingredient/Product, Shopping list/Purchase order/Requisition…),
-categories, locations, units, typical custom fields and parameters. Everything can be edited later. A new
-business type is just one entry in [`backend/app/profiles.py`](backend/app/profiles.py).
+When creating a workspace you pick a template: **Generic, Home, Restaurant, Store, Baking / Pastry
+or Office**, in Spanish or English. It preloads terminology, categories, locations, units,
+custom fields and settings. Applying a template to an existing workspace updates default terms
+and adds missing catalog entries and fields. Everything can be edited later. A new business type
+is just one entry in [`backend/app/profiles.py`](backend/app/profiles.py).
 
 ## Architecture
 
