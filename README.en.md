@@ -58,6 +58,21 @@ custom fields and settings. Applying a template to an existing workspace updates
 and adds missing catalog entries and fields. Everything can be edited later. A new business type
 is just one entry in [`backend/app/profiles.py`](backend/app/profiles.py).
 
+## In-app updates
+
+With the updater connected, the server administrator can open **Settings → Server → Updates**
+to see the installed version, check for a new version and install it. BienAbasto checks the
+latest stable GitHub release every 30 minutes. Before updating, it saves a local backup, pulls
+the release image and restarts the app service. If the new image fails to start, it switches
+back to the previous app image.
+
+Set this up once on the machine that runs Docker Compose. Run
+`python3 backend/scripts/update_agent.py` as a host service with access to Docker. Start the
+app with the `docker-compose.yml` and `docker-compose.update.yml` Compose files. For SQLite,
+use `docker-compose.sqlite.yml` as the base file and pass `--compose-file docker-compose.sqlite.yml`
+to the host service. Keep the same Compose project name. Local backups are stored in
+`backend/data/updater/backups/` by default.
+
 ## Architecture
 
 ```

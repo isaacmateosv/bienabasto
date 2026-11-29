@@ -1,0 +1,8 @@
+# El actualizador del host se comunica con la app mediante dos directorios.
+services:
+  app:
+    environment:
+      BIENABASTO_UPDATE_DIR: /run/bienabasto-update
+    volumes:
+      - ${BIENABASTO_UPDATE_HOST_DIR:-./backend/data/updater}/state:/run/bienabasto-update/state:ro
+      - ${BIENABASTO_UPDATE_HOST_DIR:-./backend/data/updater}/requests:/run/bienabasto-update/requests:rw

@@ -113,6 +113,23 @@ const EN = {
   "Cantidad inválida": "Invalid quantity",
   "Agregar {q} {u}": "Add {q} {u}",
   "Guardar existencia": "Save stock",
+  "Actualizaciones": "Updates",
+  "El actualizador del servidor no está conectado": "The server updater is not connected",
+  "El actualizador se está iniciando.": "The updater is starting.",
+  "Buscando una versión nueva…": "Checking for a new version…",
+  "Guardando una copia y actualizando. La app volverá en unos momentos.": "Backing up and updating. The app will be back shortly.",
+  "Actualización completada.": "Update complete.",
+  "No se pudo completar la operación. Revisa la conexión e inténtalo de nuevo.": "The operation failed. Check your connection and try again.",
+  "La actualización falló y se restauró la versión anterior de la app.": "The update failed. The previous app version was restored.",
+  "Esperando conexión con el servidor…": "Waiting for the server…",
+  "Hay una actualización disponible.": "An update is available.",
+  "Ya tienes la versión más reciente.": "You have the latest version.",
+  "Versión instalada: {version}": "Installed version: {version}",
+  "Última versión: {version}": "Latest version: {version}",
+  "Buscar actualizaciones": "Check for updates",
+  "Actualizar BienAbasto": "Update BienAbasto",
+  "¿Actualizar BienAbasto? La app dejará de responder brevemente mientras se reinicia.":
+    "Update BienAbasto? The app will be briefly unavailable while it restarts.",
 
   // Ficha del artículo
   "Unidad de medida": "Unit of measure",

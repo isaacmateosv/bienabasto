@@ -135,6 +135,21 @@ los términos predeterminados y se agregan las unidades, categorías, ubicacione
 Para agregar un giro nuevo basta con una entrada en
 [`backend/app/profiles.py`](backend/app/profiles.py).
 
+## Actualizaciones desde la app
+
+En una instalación con el actualizador conectado, la persona que administra el servidor abre
+**Ajustes → Servidor → Actualizaciones** para ver la versión instalada, buscar una versión
+nueva e instalarla. BienAbasto comprueba la última versión estable de GitHub cada 30 minutos.
+Al actualizar, guarda una copia local, descarga la imagen de esa versión y reinicia solo la
+app. Si la imagen nueva no arranca, vuelve a la imagen anterior.
+
+La configuración inicial se hace una vez en el equipo que ejecuta Docker Compose. Ejecuta
+`python3 backend/scripts/update_agent.py` como servicio del host, con acceso a Docker.
+Inicia la app con los archivos `docker-compose.yml` y `docker-compose.update.yml` de Compose.
+Para la instalación SQLite, usa `docker-compose.sqlite.yml` como archivo base y pasa
+`--compose-file docker-compose.sqlite.yml` al servicio del host. Conserva el mismo nombre de
+proyecto Compose. Las copias locales quedan en `backend/data/updater/backups/` por defecto.
+
 ## Apps de escritorio
 
 App nativa para la **barra de menú de macOS** (Swift/SwiftUI) y para la **bandeja de Windows**

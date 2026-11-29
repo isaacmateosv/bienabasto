@@ -1,4 +1,6 @@
 """Ajustes del servidor desde la app (Ajustes → Servidor)."""
+import json
+
 from sqlmodel import Session, select
 
 from app import config, notify
@@ -20,6 +22,38 @@ def test_only_server_admin_can_see_settings():
     me = register(c, "srvnoadmin@x.com")
     if not me["user"]["is_admin"]:
         assert c.get("/api/admin/server").status_code == 403
+
+
+def test_update_requests_require_server_admin_and_allow_only_known_actions(monkeypatch, tmp_path):
+    c = client()
+    register(c, "updater@x.com")
+    with Session(engine) as db:
+        user = db.exec(select(User).where(User.email == "updater@x.com")).one()
+        user.is_admin = False
+        db.add(user)
+        db.commit()
+    assert c.get("/api/admin/update").status_code == 403
+    assert c.post("/api/admin/update/apply").status_code == 403
+    make_admin("updater@x.com")
+    monkeypatch.delenv("BIENABASTO_UPDATE_DIR", raising=False)
+    assert c.get("/api/admin/update").json()["enabled"] is False
+    assert c.post("/api/admin/update/check").status_code == 503
+
+    monkeypatch.setenv("BIENABASTO_UPDATE_DIR", str(tmp_path))
+    monkeypatch.setenv("APP_VERSION", "0.1.4")
+    (tmp_path / "state").mkdir()
+    requests = tmp_path / "requests"
+    requests.mkdir()
+    (tmp_path / "state/status.json").write_text(json.dumps({"latest": "0.1.5", "phase": "ready", "available": True}))
+    assert c.get("/api/admin/update").json() == {
+        "enabled": True, "current": "0.1.4", "latest": "0.1.5", "phase": "ready", "available": True, "pending": False,
+    }
+    assert c.post("/api/admin/update/custom").status_code == 422
+    assert c.post("/api/admin/update/apply", json={"image": "example.com/untrusted"}).status_code == 202
+    assert c.post("/api/admin/update/apply").status_code == 202
+    assert [entry.name for entry in requests.iterdir()] == ["apply"]
+    assert (requests / "apply").read_bytes() == b""
+    assert c.get("/api/admin/update").json()["pending"] is True
 
 
 def test_save_smtp_from_app_and_password_is_write_only(monkeypatch):

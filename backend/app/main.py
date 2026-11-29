@@ -2,6 +2,7 @@ import asyncio
 import csv
 import hashlib
 import io
+import json
 import logging
 import os
 import re
@@ -9,7 +10,7 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import HTTPException as FastAPIHTTPException
@@ -535,6 +536,40 @@ def _clean_server(data: ServerIn) -> dict:
 @app.get("/api/admin/server")
 def get_server_settings(ctx: Ctx = Depends(server_admin)):
     return server_payload()
+
+
+@app.get("/api/admin/update")
+def get_server_update(ctx: Ctx = Depends(server_admin)):
+    current_version = os.getenv("APP_VERSION", "dev")
+    directory = os.getenv("BIENABASTO_UPDATE_DIR")
+    if not directory:
+        return {"enabled": False, "current": current_version}
+
+    root = Path(directory)
+    try:
+        state = json.loads((root / "state/status.json").read_text())
+    except (OSError, ValueError):
+        state = {}
+    pending = any((root / "requests" / action).exists() for action in ("check", "apply"))
+    return {"enabled": True, "current": current_version, "latest": state.get("latest"),
+            "phase": state.get("phase", "starting"), "available": state.get("available", False),
+            "pending": pending}
+
+
+@app.post("/api/admin/update/{action}", status_code=202)
+def request_server_update(action: Literal["check", "apply"], ctx: Ctx = Depends(server_admin)):
+    directory = os.getenv("BIENABASTO_UPDATE_DIR")
+    if not directory:
+        raise HTTPException(503, "El actualizador del servidor no está conectado")
+    request = Path(directory) / "requests" / action
+    try:
+        # La misma solicitud queda pendiente hasta que el actualizador del host la procesa.
+        request.touch(exist_ok=False)
+    except FileExistsError:
+        pass
+    except OSError:
+        raise HTTPException(503, "El actualizador del servidor no está conectado")
+    return {"accepted": True}
 
 
 @app.put("/api/admin/server")

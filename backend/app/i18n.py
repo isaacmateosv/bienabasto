@@ -42,6 +42,7 @@ EN = {
     "Elegir contraseña nueva": "Choose a new password",
     # --- Servidor ---
     "Solo quien administra el servidor puede hacer esto": "Only the server administrator can do this",
+    "El actualizador del servidor no está conectado": "The server updater is not connected",
     "El servidor de correo no es válido": "The mail server isn't valid",
     "El puerto debe estar entre 1 y 65535": "The port must be between 1 and 65535",
     "Seguridad inválida": "Invalid security option",

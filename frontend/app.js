@@ -1083,6 +1083,54 @@ const SMTP_PRESETS = {
     help: "Usuario: el «login SMTP» de Brevo. Contraseña: una clave SMTP. El remitente debe estar verificado en Brevo." },
 };
 
+function renderServerUpdate(box) {
+  let initialVersion;
+  const messages = {
+    starting: "El actualizador se está iniciando.",
+    checking: "Buscando una versión nueva…",
+    updating: "Guardando una copia y actualizando. La app volverá en unos momentos.",
+    updated: "Actualización completada.",
+    failed: "No se pudo completar la operación. Revisa la conexión e inténtalo de nuevo.",
+    rolled_back: "La actualización falló y se restauró la versión anterior de la app.",
+  };
+  const refresh = async () => {
+    if (!box.isConnected) return;
+    let state;
+    try {
+      state = await api("/admin/update");
+    } catch {
+      box.innerHTML = `<p class="hint" role="status">${L("Esperando conexión con el servidor…")}</p>`;
+      setTimeout(refresh, 4000);
+      return;
+    }
+    if (initialVersion && initialVersion !== state.current) return location.reload();
+    initialVersion = state.current;
+    const busy = state.pending || ["checking", "updating"].includes(state.phase);
+    const message = !state.enabled ? "El actualizador del servidor no está conectado"
+      : messages[state.phase] || (state.available ? "Hay una actualización disponible." : "Ya tienes la versión más reciente.");
+    box.innerHTML = `
+      <p class="hint">${L("Versión instalada: {version}", { version: esc(state.current) })}
+        ${state.latest ? ` · ${L("Última versión: {version}", { version: esc(state.latest) })}` : ""}</p>
+      <p class="hint" role="status">${L(message)}</p>
+      ${state.enabled ? `<div class="row">
+        <button type="button" class="btn" data-update="check" ${busy ? "disabled" : ""}>${L("Buscar actualizaciones")}</button>
+        ${state.available ? `<button type="button" class="btn primary" data-update="apply" ${busy ? "disabled" : ""}>${L("Actualizar BienAbasto")}</button>` : ""}
+      </div>` : ""}`;
+    $$("[data-update]", box).forEach((button) => (button.onclick = run(async () => {
+      const action = button.dataset.update;
+      if (action === "apply" && !confirm(L("¿Actualizar BienAbasto? La app dejará de responder brevemente mientras se reinicia."))) return;
+      button.disabled = true;
+      try {
+        await api(`/admin/update/${action}`, { method: "POST" });
+      } finally {
+        await refresh();
+      }
+    })));
+    if (busy) setTimeout(refresh, 3000);
+  };
+  refresh();
+}
+
 async function renderServerSettings(box, onChange) {
   const s = await api("/admin/server");
   const locked = (k) => s.locked.includes(k);
@@ -1094,6 +1142,8 @@ async function renderServerSettings(box, onChange) {
     <div class="row between"><h2 style="margin:0">${L("Servidor")} <span class="pill">${L("Avanzado")}</span></h2>
       <span class="pill ${s.smtp_enabled ? "ok" : ""}">${s.smtp_enabled ? L("Correo listo") : L("Correo sin configurar")}</span></div>
     <p class="hint">${L("Ajustes de toda la instalación, para todos los espacios. Solo tú los ves porque administras el servidor.")}</p>
+    <h3>${L("Actualizaciones")}</h3>
+    <div id="server-update"></div>
     <form id="server-form" autocomplete="off">
       <h3>${L("Correo de salida")}</h3>
       <p class="hint" style="margin-top:-6px">${L("Con él se envían los avisos por correo y los enlaces para recuperar la contraseña.")}</p>
@@ -1137,6 +1187,7 @@ async function renderServerSettings(box, onChange) {
       </div>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn primary">${L("Guardar ajustes del servidor")}</button></div>
     </form>`;
+  renderServerUpdate($("#server-update", box));
   const f = $("#server-form", box);
   const showHelp = () => {
     const p = SMTP_PRESETS[$("#smtp-preset", box).value];
