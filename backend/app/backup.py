@@ -112,6 +112,18 @@ def _coerce(col, v):
     if v is None:
         return None
     kind = col.type
+    # Las versiones nuevas de SQLModel envuelven los tipos (TypeDecorator): se mira el tipo de fondo
+    impl = getattr(kind, "impl", None)
+    if impl is not None:
+        kind = impl() if isinstance(impl, type) else impl
+    try:
+        py = kind.python_type
+    except (NotImplementedError, AttributeError):
+        py = None
+    if py is datetime and not isinstance(kind, DateTime):
+        kind = DateTime()
+    elif py is date and not isinstance(kind, Date):
+        kind = Date()
     if isinstance(kind, DateTime):
         return utc(datetime.fromisoformat(v) if isinstance(v, str) else v)
     if isinstance(kind, Date) and isinstance(v, str):
