@@ -211,6 +211,7 @@ async function renderAuth(mode = "login") {
 const ROUTES = {
   panel: { ico: "◎", label: () => L("Panel"), view: viewPanel },
   inventario: { ico: "▦", label: () => T("items"), view: viewInventory },
+  produccion: { ico: "◈", label: () => L("Producción"), view: viewProduction },
   conteo: { ico: "✎", label: () => L("Conteo"), view: viewCount },
   compras: { ico: "☰", label: () => T("shopping_list"), view: viewShopping },
   historial: { ico: "↺", label: () => L("Historial"), view: viewHistory, hideM: true },
@@ -403,7 +404,7 @@ function openItemModal(it, reload, preset = {}) {
     </form>
     ${!isNew && it.status ? `<p class="hint">${L("Consumo promedio: {r} {u}/día", { r: num(it.status.daily_rate), u: esc(it.unit) })}${it.status.days_left != null ? L(" · alcanza para ~{n} días", { n: Math.round(it.status.days_left) }) : L(" · aún sin historial suficiente para pronosticar")}</p>` : ""}
     <div class="actions">
-      ${!isNew ? `<button class="btn danger" id="del" type="button">${L("Eliminar")}</button><button class="btn" id="hist" type="button">${L("Historial")}</button><span class="grow"></span>` : ""}
+      ${!isNew ? `<button class="btn danger" id="del" type="button">${L("Eliminar")}</button><button class="btn" id="hist" type="button">${L("Historial")}</button><a class="btn" id="item-recipe" href="#/produccion?item=${it.id}">${L("Receta")}</a><span class="grow"></span>` : ""}
       <button class="btn" type="button" id="cancel">${L("Cancelar")}</button>
       <button class="btn primary" type="submit" form="item-form">${L("Guardar")}</button>
     </div>`, (root, close) => {
@@ -456,6 +457,7 @@ function openItemModal(it, reload, preset = {}) {
       close(); toast(L("Guardado")); await reload(); pollAlerts();
     });
     if (!isNew) {
+      $("#item-recipe", root).onclick = close;
       $("#del", root).onclick = run(async () => {
         if (!confirm(L("¿Eliminar «{name}»? Se conserva su historial.", { name: it.name }))) return;
         await api(`/items/${it.id}`, { method: "DELETE" }); close(); toast(L("Eliminado")); await reload(); pollAlerts();
@@ -464,6 +466,168 @@ function openItemModal(it, reload, preset = {}) {
     }
   });
 }
+
+async function viewProduction(el) {
+  const [items, recipes] = await Promise.all([api("/items"), api("/recipes")]);
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const byOutput = new Map(recipes.map((recipe) => [recipe.output_id, recipe]));
+  el.innerHTML = `<h1>${L("Producción")}</h1>
+    <p class="sub">${L("Guarda una receta y registra cuántas tandas preparaste.")}</p>
+    ${items.length ? `<label>${L("Producto terminado")}<select id="recipe-product">
+      <option value="">${L("Elige un producto…")}</option>
+      ${items.map((item) => `<option value="${item.id}">${esc(item.name)}${byOutput.has(item.id) ? ` · ${L("Con receta")}` : ""}</option>`).join("")}
+    </select></label><div id="recipe-detail" style="margin-top:12px"></div>` : `
+    <div class="card empty"><b>${L("Agrega el producto terminado y sus ingredientes al inventario.")}</b>
+      <a class="btn" href="#/inventario">${esc(T("items"))}</a></div>`}`;
+  const picker = $("#recipe-product", el);
+  if (!picker) return;
+  const detail = $("#recipe-detail", el);
+  const draw = () => {
+    const item = byId.get(+picker.value);
+    if (!item) {
+      detail.innerHTML = "";
+      return;
+    }
+    const recipe = byOutput.get(item.id);
+    detail.innerHTML = `<div class="card">
+      <div class="row between"><h2 style="margin:0">${L("Receta de {name}", { name: esc(item.name) })}</h2>
+        <button class="btn" id="edit-recipe">${L(recipe ? "Editar receta" : "Configurar receta")}</button></div>
+      ${recipe ? `<p>${L("Rendimiento por tanda: {q} {u}", { q: num(recipe.output_quantity), u: esc(recipe.output_unit) })}</p>
+        <ul>${recipe.ingredients.map((line) => `<li>${esc(byId.get(line.item_id)?.name || L("Ingrediente eliminado"))}
+          · ${num(line.quantity)} ${esc(line.unit)}</li>`).join("")}</ul>
+        <form id="production-form" class="row">
+          <label>${L("Número de tandas")}<input name="batches" type="number" min="1" max="10000" step="1" value="1" required></label>
+          <button class="btn primary">${L("Revisar tanda")}</button>
+        </form>` : `<p class="hint">${L("Indica cuánto produce una tanda y qué cantidad usa de cada ingrediente.")}</p>`}
+    </div>`;
+    $("#edit-recipe", detail).onclick = () => openRecipeEditor(item, recipe, items, (updated) => {
+      byOutput.set(item.id, updated);
+      picker.selectedOptions[0].textContent = `${item.name} · ${L("Con receta")}`;
+      draw();
+    });
+    const form = $("#production-form", detail);
+    if (form) form.onsubmit = run(async (ev) => {
+      ev.preventDefault();
+      const batches = +form.elements.batches.value;
+      const button = $("button", form);
+      button.disabled = true;
+      try {
+        const preview = await api(`/recipes/${item.id}/preview?batches=${batches}`);
+        if (form.isConnected) openProductionPreview(item.id, preview);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  };
+  picker.value = params().get("item") || "";
+  picker.onchange = draw;
+  draw();
+}
+
+function openRecipeEditor(item, recipe, items, onSave) {
+  const ingredients = items.filter((candidate) => candidate.id !== item.id);
+  if (!ingredients.length) return toast(L("Agrega los ingredientes al inventario primero."), true);
+  const ingredientRow = (line = {}) => `<div class="row recipe-ingredient">
+    <label class="grow">${L("Ingrediente")}<select name="ingredient" required>
+      <option value="">${L("Elige un ingrediente…")}</option>
+      ${ingredients.map((candidate) => `<option value="${candidate.id}" ${line.item_id === candidate.id ? "selected" : ""}>
+        ${esc(candidate.name)} (${esc(candidate.unit)})</option>`).join("")}</select></label>
+    <label>${L("Cantidad por tanda")}<input name="amount" inputmode="decimal" value="${line.quantity ? num(line.quantity) : ""}" required></label>
+    <button class="btn sm" type="button" data-remove aria-label="${L("Quitar ingrediente")}">×</button>
+  </div>`;
+  modal(`<h3>${L("Receta de {name}", { name: esc(item.name) })}</h3>
+    <form id="recipe-editor" class="stack">
+      <label>${L("Rendimiento por tanda")} (${esc(item.unit)})
+        <input name="output" inputmode="decimal" value="${num(recipe?.output_quantity ?? 1)}" required></label>
+      <p class="hint">${L("Escribe cada cantidad en la unidad que muestra el ingrediente.")}</p>
+      <div class="stack" id="recipe-ingredients">
+        ${(recipe?.ingredients || [{}]).map(ingredientRow).join("")}
+      </div>
+      <div class="row"><button type="button" class="btn" id="add-ingredient">${L("Añadir ingrediente")}</button></div>
+      <div class="actions"><button type="button" class="btn" id="cancel-recipe">${L("Cancelar")}</button>
+        <button class="btn primary" id="save-recipe">${L("Guardar receta")}</button></div>
+    </form>`, (root, close) => {
+    const rows = $("#recipe-ingredients", root);
+    $("#cancel-recipe", root).onclick = close;
+    $("#add-ingredient", root).onclick = () => {
+      if (rows.children.length >= Math.min(ingredients.length, 50)) return;
+      rows.insertAdjacentHTML("beforeend", ingredientRow());
+      rows.lastElementChild.querySelector("select").focus();
+    };
+    rows.onclick = (ev) => {
+      const remove = ev.target.closest("[data-remove]");
+      if (remove && rows.children.length > 1) remove.closest(".recipe-ingredient").remove();
+    };
+    const form = $("#recipe-editor", root);
+    form.onsubmit = run(async (ev) => {
+      ev.preventDefault();
+      const output = parseQuantity(form.elements.output.value);
+      const lines = $$(".recipe-ingredient", rows).map((row) => ({
+        item_id: +$("select", row).value,
+        quantity: parseQuantity($("input", row).value),
+      }));
+      const valid = (quantity) => Number.isFinite(quantity) && quantity > 0 && quantity <= 10000000
+        && quantity === Number(quantity.toFixed(4));
+      if (!valid(output) || lines.some((line) => !valid(line.quantity))) {
+        return toast(L("Usa cantidades mayores que cero, con hasta cuatro decimales."), true);
+      }
+      if (new Set(lines.map((line) => line.item_id)).size !== lines.length) return toast(L("Cada ingrediente va una sola vez."), true);
+      const button = $("#save-recipe", form);
+      button.disabled = true;
+      try {
+        const updated = await api(`/recipes/${item.id}`, { method: "PUT", body: { output_quantity: output, ingredients: lines } });
+        close();
+        onSave(updated);
+        toast(L("Receta guardada"));
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+}
+
+function openProductionPreview(outputId, preview) {
+  const output = preview.output;
+  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
+  modal(`<h3>${L("Revisar tanda")}</h3>
+    <p>${L("Obtendrás {q} {u} de {name}.", { q: num(output.quantity), u: esc(output.unit), name: esc(output.name) })}</p>
+    <div style="overflow:auto"><table><thead><tr><th>${L("Ingrediente")}</th><th>${L("Necesitas")}</th>
+      <th>${L("Disponible")}</th><th>${L("Faltante")}</th></tr></thead><tbody>
+      ${preview.ingredients.map((line) => `<tr><td>${esc(line.name)}</td><td>${num(line.required)} ${esc(line.unit)}</td>
+        <td>${num(line.available)} ${esc(line.unit)}</td><td>${line.shortage ? `${num(line.shortage)} ${esc(line.unit)}` : "—"}</td></tr>`).join("")}
+    </tbody></table></div>
+    ${!preview.can_produce ? `<p class="hint">${L("Registra la entrada de los ingredientes que faltan y vuelve a revisar.")}</p>` : ""}
+    <form id="confirm-production">
+      ${preview.can_produce && output.track_expiry ? `<div class="form" style="margin-top:12px">
+        <label>${L("Caducidad (opcional)")}<input name="expires_on" type="date" min="${todayISO()}"></label>
+        <label>${L("Lote (opcional)")}<input name="lot" maxlength="100"></label></div>` : ""}
+      <div class="actions"><button type="button" class="btn" id="cancel-production">${L("Cerrar")}</button>
+        ${preview.can_produce ? `<button class="btn primary" id="record-production">${L("Registrar una tanda")}</button>` : ""}</div>
+    </form>`, (root, close) => {
+    $("#cancel-production", root).onclick = close;
+    if (!preview.can_produce) return;
+    const form = $("#confirm-production", root);
+    const button = $("#record-production", root);
+    form.onsubmit = run(async (ev) => {
+      ev.preventDefault();
+      if (button.disabled) return;
+      const data = new FormData(form);
+      button.disabled = true;
+      try {
+        await api(`/recipes/${outputId}/produce`, { method: "POST", body: {
+          batches: preview.batches, revision: preview.revision, request_id: requestId,
+          expires_on: data.get("expires_on") || null, lot: data.get("lot") || null,
+        } });
+        close();
+        toast(L("Producción registrada. Se actualizaron el inventario y la lista de compras."));
+        pollAlerts();
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+}
+
 function fieldInput(d, v) {
   const a = `data-fk="${esc(d.key)}" aria-label="${esc(d.label)}"`;
   v = v ?? "";

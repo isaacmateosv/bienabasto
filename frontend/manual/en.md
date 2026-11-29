@@ -94,6 +94,17 @@ You can also type the code or use a USB or Bluetooth scanner in the same field.
 
 > The camera only works when you open the app over **HTTPS** (tunnel or domain) or on `localhost`.
 
+## Batch production
+
+1. Add the finished product and each ingredient to inventory.
+2. In **Production**, choose the product and open **Set up recipe**. Enter the yield per batch
+   and the amount of each ingredient in its inventory unit.
+3. Enter the number of batches and select **Review production**. You'll see what's required,
+   what's available and any shortages. Confirming deducts the ingredients, adds the finished
+   product and updates the shopping list. Expired stock is excluded.
+
+If the finished product tracks expiry, you can enter its expiry date and batch when confirming.
+
 ## Shopping list
 
 The list **builds itself**. An item is added when:

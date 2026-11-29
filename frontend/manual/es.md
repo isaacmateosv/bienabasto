@@ -96,6 +96,17 @@ También puedes escribir el código a mano o usar un lector USB o Bluetooth en e
 
 > La cámara solo funciona si abres la app por **HTTPS** (túnel o dominio) o en `localhost`.
 
+## Producción por tandas
+
+1. Crea en el inventario el producto terminado y cada ingrediente.
+2. En **Producción**, elige el producto y abre **Configurar receta**. Escribe cuántas unidades
+   obtienes en una tanda y cuánto usas de cada ingrediente en su unidad de inventario.
+3. Indica el número de tandas y toca **Revisar tanda**. Verás lo necesario, lo disponible y
+   lo que falta. Al confirmar, la app descuenta los ingredientes, añade el producto terminado
+   y recalcula la lista de compras. Las cantidades vencidas quedan fuera del cálculo.
+
+Si el producto controla caducidad, puedes indicar la fecha y el lote al confirmar.
+
 ## Lista de compras
 
 La lista **se arma sola**. Un artículo entra cuando:

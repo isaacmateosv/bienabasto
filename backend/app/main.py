@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from sqlmodel import Session as DB
 from sqlmodel import select
 
-from . import backup, config, i18n, logic, notify
+from . import backup, config, i18n, logic, notify, production
 from .i18n import t
 from .auth import Ctx, current, hash_password, new_session, owner, server_admin, verify_password
 from .security import SecurityHeaders, guard_auth, limiter
@@ -59,6 +59,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="BienAbasto", lifespan=lifespan,
               docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
 app.add_middleware(SecurityHeaders)
+app.include_router(production.router)
 
 
 class LanguageMiddleware(BaseHTTPMiddleware):
@@ -873,6 +874,8 @@ def create_item(data: ItemIn, ctx: Ctx = Depends(current), db: DB = Depends(get_
 @app.put("/api/items/{item_id}")
 def update_item(item_id: int, data: ItemIn, ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     item = get_item(db, ctx, item_id)
+    logic.lock_stock(db, [item_id])
+    db.refresh(item)
     validate_item(data, ctx, db, item_id)
     was_tracking = item.track_expiry
     for k, v in data.model_dump(exclude={"quantity", "initial_expires_on", "initial_lot"}).items():
@@ -924,6 +927,10 @@ def get_batch(db: DB, ctx: Ctx, batch_id: int) -> Batch:
     b = db.get(Batch, batch_id)
     if not b or b.workspace_id != ctx.ws.id:
         raise HTTPException(404, "Lote no encontrado")
+    logic.lock_stock(db, [b.item_id])
+    b = db.get(Batch, batch_id, populate_existing=True)
+    if not b:
+        raise HTTPException(404, "Lote no encontrado")
     return b
 
 
@@ -931,6 +938,8 @@ def get_batch(db: DB, ctx: Ctx, batch_id: int) -> Batch:
 def list_batches(item_id: int, ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     item = get_item(db, ctx, item_id)
     if item.track_expiry:
+        logic.lock_stock(db, [item_id])
+        db.refresh(item)
         logic.reconcile_batches(db, item)
         db.commit()
     t = logic.today()

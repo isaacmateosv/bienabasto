@@ -88,6 +88,18 @@ EN = {
     "El código ya pertenece a «{name}»": "That code already belongs to “{name}”",
     "Sin coincidencias": "No matches",
     "Movimiento inválido": "Invalid movement",
+    "Receta no encontrada": "Recipe not found",
+    "Todos los ingredientes y el producto deben ser artículos activos del espacio":
+        "All ingredients and the finished product must be active items in this workspace",
+    "Elige ingredientes distintos al producto y sin repetir": "Choose distinct ingredients other than the finished product",
+    "Cambió una unidad de medida. Revisa y guarda la receta antes de producir":
+        "A unit of measure changed. Review and save the recipe before recording production",
+    "Esta confirmación ya se usó para otra tanda": "This confirmation was already used for another production run",
+    "La receta cambió. Revisa la tanda de nuevo": "The recipe changed. Review production again",
+    "Faltan ingredientes. Revisa las existencias antes de confirmar": "Ingredients are missing. Check stock before confirming",
+    "La fecha de caducidad debe ser hoy o una fecha futura": "The expiry date must be today or later",
+    "Activa el control de caducidad para registrar la fecha o el lote":
+        "Enable expiry tracking to record the expiry date or batch",
     "Lote inválido": "Invalid batch",
     "Lote no encontrado": "Batch not found",
     "Fila «{name}»: {e}": "Row “{name}”: {e}",

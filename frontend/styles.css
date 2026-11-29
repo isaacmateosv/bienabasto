@@ -123,6 +123,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .scanner { z-index: 70; }
 .sheet-qty { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: end; margin: 14px 0; }
 .sheet-qty-single { grid-template-columns: minmax(0, 1fr); }
+.recipe-ingredient { align-items: end; }
+.recipe-ingredient label:first-child { min-width: 150px; }
+.recipe-ingredient label:nth-child(2) { width: 9em; }
 .sheet-qty input { text-align: center; font-size: 20px; font-weight: 700; }
 .sheet-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .sheet-actions .btn { justify-content: center; padding: 12px 8px; }

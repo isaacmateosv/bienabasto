@@ -13,7 +13,7 @@ Conceptos:
 from datetime import date, datetime, timezone
 from typing import Optional
 
-from sqlalchemy import JSON, Column
+from sqlalchemy import JSON, Column, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -143,6 +143,27 @@ class Item(SQLModel, table=True):
     active: bool = True
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
+
+
+class Recipe(SQLModel, table=True):
+    output_id: int = Field(primary_key=True, foreign_key="item.id")
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    output_quantity: float
+    output_unit: str
+    ingredients: list = Field(sa_column=Column(JSON, nullable=False))
+    revision: int = 1
+
+
+class ProductionRun(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("workspace_id", "request_id"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workspace_id: int = Field(foreign_key="workspace.id", index=True)
+    request_id: str
+    recipe_id: int = Field(foreign_key="recipe.output_id")
+    revision: int
+    batches: int
+    result: dict = Field(sa_column=Column(JSON, nullable=False))
 
 
 class Movement(SQLModel, table=True):

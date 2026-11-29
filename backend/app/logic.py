@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
+from sqlalchemy import update
 from sqlmodel import Session, select
 
 from . import i18n
@@ -200,7 +201,7 @@ def reconcile_batches(db: Session, item: Item) -> None:
 
 
 def _apply_batches(db: Session, item: Item, delta: float, expires_on: Optional[date],
-                   lot: Optional[str], batch_id: Optional[int]) -> None:
+                   lot: Optional[str], batch_id: Optional[int], usable_only: bool) -> None:
     reconcile_batches(db, item)
     db.flush()
     if delta > EPS:
@@ -208,6 +209,8 @@ def _apply_batches(db: Session, item: Item, delta: float, expires_on: Optional[d
                      expires_on=expires_on, lot=(lot or "").strip() or None))
     elif delta < -EPS:
         bs = item_batches(db, item)
+        if usable_only:
+            bs = [b for b in bs if b.expires_on is None or b.expires_on >= today()]
         if batch_id:
             bs.sort(key=lambda b: b.id != batch_id)  # el lote indicado primero, luego FEFO
         _take(db, bs, -delta)
@@ -215,16 +218,28 @@ def _apply_batches(db: Session, item: Item, delta: float, expires_on: Optional[d
 
 # ---------- Movimientos ----------
 
+def lock_stock(db: Session, item_ids: List[int]) -> None:
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite serializa escritores; el UPDATE reserva el turno antes de releer existencias.
+        db.exec(update(Item).where(Item.id.in_(item_ids)).values(quantity=Item.quantity)
+                .execution_options(synchronize_session=False))
+    else:
+        db.exec(select(Item.id).where(Item.id.in_(item_ids)).order_by(Item.id).with_for_update()).all()
+
+
 def apply_movement(db: Session, ws: Workspace, item: Item, kind: str, amount: float,
                    user_id: Optional[int] = None, note: Optional[str] = None,
                    expires_on: Optional[date] = None, lot: Optional[str] = None,
-                   batch_id: Optional[int] = None) -> Movement:
+                   batch_id: Optional[int] = None, *, commit: bool = True, usable_only: bool = False) -> Movement:
     """kind=in/out/waste suman/restan `amount`; kind=adjust fija la existencia a `amount`.
 
     Un conteo (adjust) que baja la existencia se registra como consumo ("out"),
     así el pronóstico aprende aunque el usuario sólo cuente lo que queda.
     Una merma ("waste") resta existencia pero no cuenta como consumo.
     """
+    if commit:
+        lock_stock(db, [item.id])
+        db.refresh(item)
     if kind == "adjust":
         delta = amount - item.quantity
         if delta < 0:
@@ -240,7 +255,7 @@ def apply_movement(db: Session, ws: Workspace, item: Item, kind: str, amount: fl
     else:
         raise ValueError("kind inválido")
     if item.track_expiry:
-        _apply_batches(db, item, delta, expires_on, lot, batch_id)
+        _apply_batches(db, item, delta, expires_on, lot, batch_id, usable_only)
     item.quantity = round(new_q, 4)
     item.updated_at = now()
     mv = Movement(workspace_id=ws.id, item_id=item.id, user_id=user_id, kind=kind,
@@ -248,8 +263,9 @@ def apply_movement(db: Session, ws: Workspace, item: Item, kind: str, amount: fl
                   expires_on=expires_on if delta > 0 else None, lot=lot if delta > 0 else None)
     db.add(item)
     db.add(mv)
-    db.commit()
-    db.refresh(mv)
+    if commit:
+        db.commit()
+        db.refresh(mv)
     return mv
 
 
@@ -269,20 +285,32 @@ def expiring_batches(db: Session, ws: Workspace) -> List[dict]:
 
 # ---------- Lista de compras ----------
 
-def open_list(db: Session, ws: Workspace) -> ShoppingList:
+def lock_workspace(db: Session, workspace_id: int) -> None:
+    if db.get_bind().dialect.name == "sqlite":
+        db.exec(update(Workspace).where(Workspace.id == workspace_id).values(name=Workspace.name)
+                .execution_options(synchronize_session=False))
+    else:
+        db.exec(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update()).one()
+
+
+def open_list(db: Session, ws: Workspace, *, commit: bool = True) -> ShoppingList:
+    lock_workspace(db, ws.id)
     sl = db.exec(select(ShoppingList).where(
         ShoppingList.workspace_id == ws.id, ShoppingList.status == "open")).first()
     if not sl:
         sl = ShoppingList(workspace_id=ws.id)
         db.add(sl)
-        db.commit()
-        db.refresh(sl)
+        if commit:
+            db.commit()
+            db.refresh(sl)
+        else:
+            db.flush()
     return sl
 
 
-def sync_list(db: Session, ws: Workspace) -> ShoppingList:
+def sync_list(db: Session, ws: Workspace, *, commit: bool = True) -> ShoppingList:
     """Regenera las líneas automáticas sin tocar lo que el usuario editó o agregó."""
-    sl = open_list(db, ws)
+    sl = open_list(db, ws, commit=commit)
     items = db.exec(select(Item).where(Item.workspace_id == ws.id, Item.active == True)).all()  # noqa: E712
     st = statuses(db, ws, items)
     lines = db.exec(select(ShoppingLine).where(ShoppingLine.list_id == sl.id)).all()
@@ -304,7 +332,8 @@ def sync_list(db: Session, ws: Workspace) -> ShoppingList:
     for l in lines:
         if l.item_id and l.item_id not in item_map and not l.checked:
             db.delete(l)
-    db.commit()
+    if commit:
+        db.commit()
     return sl
 
 
