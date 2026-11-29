@@ -52,6 +52,34 @@ def init_db() -> None:
     from . import models  # noqa: F401  (registra tablas)
     SQLModel.metadata.create_all(engine)
     _ensure_columns()
+    load_server_settings()
+    _ensure_server_admin()
+
+
+def load_server_settings() -> None:
+    """Carga en memoria los ajustes del servidor guardados desde la app."""
+    from sqlmodel import select
+
+    from . import config
+    from .models import AppConfig
+    with Session(engine) as db:
+        rows = db.exec(select(AppConfig).where(AppConfig.key.startswith(config.DB_PREFIX))).all()
+        config.load_saved({r.key[len(config.DB_PREFIX):]: r.value for r in rows})
+
+
+def _ensure_server_admin() -> None:
+    """Instalaciones anteriores: si nadie administra el servidor, lo hace el primer usuario."""
+    from sqlmodel import select
+
+    from .models import User
+    with Session(engine) as db:
+        if db.exec(select(User).where(User.is_admin == True)).first():  # noqa: E712
+            return
+        first = db.exec(select(User).order_by(User.id)).first()
+        if first:
+            first.is_admin = True
+            db.add(first)
+            db.commit()
 
 
 def get_db():

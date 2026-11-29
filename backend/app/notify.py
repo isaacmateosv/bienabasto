@@ -42,25 +42,32 @@ def _post(url: str, payload: dict) -> None:
 
 # ---------------- Correo ----------------
 
-def send_email(to: List[str], subject: str, text: str, html: Optional[str] = None) -> None:
-    """Envío síncrono (llamar desde un hilo). Lanza excepción si falla."""
-    if not config.smtp_enabled() or not to:
+def send_email(to: List[str], subject: str, text: str, html: Optional[str] = None,
+               smtp: Optional[dict] = None) -> None:
+    """Envío síncrono (llamar desde un hilo). Lanza excepción si falla.
+    `smtp` permite probar ajustes antes de guardarlos; si no, usa los del servidor."""
+    if smtp is None:
+        if not config.smtp_enabled():
+            return
+        smtp = {k: config.get("SMTP_" + k.upper()) for k in ("host", "port", "security", "user", "password")}
+        smtp["from"] = config.smtp_from()
+    if not to:
         return
     msg = EmailMessage()
-    msg["Subject"], msg["From"], msg["To"] = subject, config.SMTP_FROM, ", ".join(to)
+    msg["Subject"], msg["From"], msg["To"] = subject, smtp["from"], ", ".join(to)
     msg.set_content(text)
     if html:
         msg.add_alternative(html, subtype="html")
     ctx = ssl.create_default_context()
-    if config.SMTP_SECURITY == "ssl":
-        server = smtplib.SMTP_SSL(config.SMTP_HOST, config.SMTP_PORT, context=ctx, timeout=20)
+    if smtp["security"] == "ssl":
+        server = smtplib.SMTP_SSL(smtp["host"], smtp["port"], context=ctx, timeout=20)
     else:
-        server = smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=20)
+        server = smtplib.SMTP(smtp["host"], smtp["port"], timeout=20)
     with server:
-        if config.SMTP_SECURITY == "starttls":
+        if smtp["security"] == "starttls":
             server.starttls(context=ctx)
-        if config.SMTP_USER:
-            server.login(config.SMTP_USER, config.SMTP_PASSWORD)
+        if smtp["user"]:
+            server.login(smtp["user"], smtp["password"])
         server.send_message(msg)
 
 
@@ -74,7 +81,7 @@ def _safe_email(to, subject, text, html=None):
 def email_html(title: str, lines: List[str], link_path: str = "/#/compras", link_label: Optional[str] = None,
                link_url: Optional[str] = None) -> str:
     link_label = link_label or t("Abrir la app")
-    url = link_url or (config.APP_URL + link_path if config.APP_URL else "")
+    url = link_url or (config.app_url() + link_path if config.app_url() else "")
     btn = "background:#0f766e;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;display:inline-block"
     link = f'<p><a href="{escape(url)}" style="{btn}">{escape(link_label)}</a></p>' if url else ""
     items = "".join(f"<li style='margin:4px 0'>{escape(l)}</li>" for l in lines)
@@ -197,7 +204,7 @@ def _dispatch(ws_id: int, alert_ids: List[int], test: bool) -> None:
                     text = "\n".join(f"• {m}" for m in msgs)
                     with i18n.use_lang(lang):
                         html = email_html(title, msgs)
-                    _safe_email(to, title, text + (f"\n\n{config.APP_URL}/#/compras" if config.APP_URL else ""), html)
+                    _safe_email(to, title, text + (f"\n\n{config.app_url()}/#/compras" if config.app_url() else ""), html)
 
         user_lang = {u.id: u.lang for u in users}
         subs = db.exec(select(PushSubscription).where(PushSubscription.workspace_id == ws.id)).all()

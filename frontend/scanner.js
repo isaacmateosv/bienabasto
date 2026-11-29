@@ -54,7 +54,7 @@ window.Scanner = (() => {
           <button class="btn sm" data-close aria-label="${L("Cerrar")}">✕</button></div>
         ${camOk ? `<div class="scan-view"><video playsinline muted></video><div class="scan-frame"></div>
           <div class="scan-status">${L("Iniciando cámara…")}</div></div>`
-        : `<p class="hint" style="margin-top:12px">${L("La cámara sólo funciona con HTTPS o en localhost. Ábrela con el túnel o tu dominio para escanear; mientras, escribe el código.")}</p>`}
+        : `<p class="hint" style="margin-top:12px">${L("La cámara solo funciona con HTTPS o en localhost. Ábrela con el túnel o tu dominio para escanear; mientras, escribe el código.")}</p>`}
         ${opts.hint ? `<p class="hint">${opts.hint}</p>` : ""}
         <form class="row" data-manual style="margin-top:12px">
           <input name="code" placeholder="${L("…o escribe / usa un lector USB")}" autocomplete="off" inputmode="numeric" style="flex:1">

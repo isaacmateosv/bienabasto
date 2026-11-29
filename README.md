@@ -18,6 +18,9 @@ de acceso o *Ajustes → Mi cuenta*), y lo recibe también en sus correos y noti
 escritorio siguen el idioma del sistema. Para agregar otro idioma basta con un diccionario más en
 [`frontend/i18n.js`](frontend/i18n.js) y [`backend/app/i18n.py`](backend/app/i18n.py).
 
+> 📖 **¿Cómo se usa?** Lee el [manual de uso](frontend/manual/es.md). También está dentro de la app,
+> en **Ayuda** (menú lateral), en *Ajustes* y en la pantalla de acceso.
+
 ## Qué hace
 
 | Necesidad | Cómo lo resuelve |
@@ -112,7 +115,7 @@ propios.
 | Canal | Qué necesita | Notas |
 |---|---|---|
 | **Push** | HTTPS (túnel o dominio). Nada más: las claves se generan solas | Cada persona lo activa por dispositivo en *Ajustes → Mis notificaciones*. En **iPhone/iPad** (iOS 16.4+) primero hay que *Agregar a pantalla de inicio* y abrir la app desde ahí |
-| **Correo** | Variables `SMTP_*` | Cada persona puede apagarlo. Con Gmail: `smtp.gmail.com`, puerto 587 y una [contraseña de aplicación](https://myaccount.google.com/apppasswords) |
+| **Correo** | *Ajustes → Servidor* (o variables `SMTP_*`) | Cada persona puede apagarlo. Elige tu proveedor (Gmail, iCloud, Yahoo, Zoho, Brevo u otro), escribe usuario y contraseña de aplicación y prueba antes de guardar |
 | **Webhook** | URL en *Ajustes → Avisos externos* | Un mensaje por grupo de avisos, para todo el espacio |
 | En la app | — | Campana con contador y notificación del navegador mientras la app está abierta |
 
@@ -133,7 +136,7 @@ campos sin borrar los tuyos. Para agregar un giro nuevo basta con una entrada en
 ## Apps de escritorio
 
 App nativa para la **barra de menú de macOS** (Swift/SwiftUI) y para la **bandeja de Windows**
-(C#/.NET), con contador de pendientes, avisos nativos, lista de compras palomeable e inicio
+(C#/.NET), con contador de pendientes, avisos nativos, lista de compras para marcar lo comprado e inicio
 automático. Se descargan desde *Releases*. Detalles en [desktop/README.md](desktop/README.md).
 
 ## Arquitectura
@@ -242,11 +245,11 @@ cd backend && .venv/bin/pip install pytest httpx && .venv/bin/python -m pytest -
 
 ## Antes de abrirla a internet
 
-- [ ] Crea tu espacio y luego pon `ALLOW_SIGNUP=false`. Así nadie más puede crear espacios en
-      tu servidor; los demás entran con tu código de invitación.
+- [ ] Crea tu espacio y luego, en *Ajustes → Servidor*, desactiva «Permitir crear espacios nuevos»
+      (o pon `ALLOW_SIGNUP=false`). Los demás entran con tu código de invitación.
 - [ ] Cambia `POSTGRES_PASSWORD`.
 - [ ] Con dominio propio: `APP_BIND=127.0.0.1`, para que solo se entre por Caddy.
-- [ ] Define `APP_URL` para que los correos lleven el enlace correcto.
+- [ ] Define la dirección pública (*Ajustes → Servidor* o `APP_URL`) para que los correos lleven el enlace correcto.
 - [ ] Respaldos: el volumen `db_data` (o `app_data` con SQLite). Por ejemplo:
       `docker compose exec db pg_dump -U bienabasto bienabasto > respaldo.sql`
 
@@ -257,7 +260,10 @@ cuenta, contraseñas de al menos 8 caracteres con PBKDF2, sesiones que caducan
 
 ## Variables de entorno
 
-Todas están documentadas en [`.env.example`](.env.example). Las principales:
+Todas están documentadas en [`.env.example`](.env.example). El correo, la dirección pública y
+el registro de espacios también se configuran desde la app en *Ajustes → Servidor* (solo lo ve
+quien administra el servidor: el primer usuario de la instalación). Si una variable está definida,
+manda sobre la app y ahí aparece bloqueada. Las principales:
 
 | Variable | Por defecto | Uso |
 |---|---|---|
@@ -286,6 +292,12 @@ Todas están documentadas en [`.env.example`](.env.example). Las principales:
 
 ```bash
 docker compose exec app python -m app.cli reset-password correo@ejemplo.com
+```
+
+- **Dar la administración del servidor** a otra persona:
+
+```bash
+docker compose exec app python -m app.cli make-admin correo@ejemplo.com
 ```
 
 - **Ver usuarios y espacios**:

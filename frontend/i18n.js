@@ -62,8 +62,27 @@ const EN = {
   "Si el correo está registrado, te llegará un enlace en unos minutos": "If that email is registered, you'll get a link in a few minutes",
   "Elige una contraseña nueva": "Choose a new password", "Contraseña nueva": "New password", "Repítela": "Repeat it",
   "Guardar y entrar": "Save and sign in", "Volver a iniciar sesión": "Back to sign in", "Las contraseñas no coinciden": "The passwords don't match",
-  "Contraseña actualizada": "Password updated", "Salir": "Sign out",
+  "Repite la contraseña": "Repeat password",
+  "Inicia sesión": "Sign in", "Entra con tu correo y contraseña.": "Use your email and password.",
+  "Crea tu espacio": "Create your workspace", "Tu cuenta y un espacio nuevo para tu inventario, en un paso.": "Your account and a new workspace for your inventory, in one step.",
+  "Únete a un espacio": "Join a workspace", "Usa el código de invitación que te compartieron.": "Use the invite code someone shared with you.",
+  "Mostrar contraseña": "Show password", "Mostrar": "Show", "Ocultar": "Hide",
+  "Siempre bien abastecido.": "Always well stocked.",
+  "Lista de compras automática, con cantidades": "Automatic shopping list, with quantities",
+  "Avisos antes de que algo se acabe o venza": "Alerts before anything runs out or expires",
+  "Para hogar, restaurante, tienda u oficina": "For homes, restaurants, stores or offices",
+  "Código abierto · tus datos en tu servidor": "Open source · your data on your server",
+  "tu@correo.com": "you@email.com", "¿Primera vez?": "First time here?", "¿Ya tienes cuenta?": "Already have an account?", "Repite la nueva": "Repeat new password",
+  "Abre BienAbasto desde la dirección del servidor (p. ej. http://localhost:8000), no como archivo": "Open BienAbasto from the server address (e.g. http://localhost:8000), not as a file",
+  "Sin conexión a internet": "No internet connection",
+  "No se pudo conectar con el servidor. Revisa que esté encendido e inténtalo de nuevo.": "Can't reach the server. Make sure it's running and try again.",
+  "El servidor no responde ({code}). Inténtalo en un momento.": "The server isn't responding ({code}). Try again in a moment.",
+  "Error del servidor ({code})": "Server error ({code})",
+  "Contraseña actualizada": "Password updated",
 
+  // Manual
+  "Ayuda": "Help", "Manual de uso": "User manual", "Contenido": "Contents",
+  "No se pudo cargar el manual": "The manual couldn't be loaded", "Revisa tu conexión e inténtalo de nuevo.": "Check your connection and try again.",
   // Navegación
   "Panel": "Dashboard", "Conteo": "Count", "Historial": "History", "Ajustes": "Settings",
 
@@ -83,7 +102,7 @@ const EN = {
   "{ws}: hay que reabastecer": "{ws}: time to restock",
 
   // Artículos
-  "Usa − / + al consumir o reponer; toca un renglón para editarlo.": "Use − / + when you use or restock; tap a row to edit it.",
+  "Usa − / + al consumir o reponer; toca una fila para editarla.": "Use − / + when you use or restock; tap a row to edit it.",
   "📷 Escanear": "📷 Scan", "+ Nuevo": "+ New", "Escanear código de barras": "Scan barcode", "Sin resultados": "No results",
   "Prueba con otros filtros.": "Try other filters.", "Agrega tu primer {item}": "Add your first {item}",
   "Indica cuánto tienes y el mínimo; la app arma la lista de compras por ti.": "Enter how much you have and the minimum; the app builds the shopping list for you.",
@@ -105,7 +124,7 @@ const EN = {
   "Al activarlo, lo que ya tienes queda como un lote «sin fecha» que puedes fechar después.":
     "When turned on, what you already have becomes a “no date” batch you can date later.",
   "Otros datos": "Other details",
-  "(libres, sólo para este {item}; los campos fijos se definen en Ajustes)": "(free-form, only for this {item}; fixed fields are set in Settings)",
+  "(libres, solo para este {item}; los campos fijos se definen en Ajustes)": "(free-form, only for this {item}; fixed fields are set in Settings)",
   "+ Dato": "+ Detail", "Consumo promedio: {r} {u}/día": "Average use: {r} {u}/day",
   " · alcanza para ~{n} días": " · lasts ~{n} days", " · aún sin historial suficiente para pronosticar": " · not enough history to forecast yet",
   "Escribe o escanea un código primero": "Type or scan a code first", "No se encontró en Open Food Facts": "Not found on Open Food Facts",
@@ -129,7 +148,7 @@ const EN = {
   "{name}: ahora hay {q} {u}": "{name}: now {q} {u}", "✓ {name} en el carrito": "✓ {name} in the cart",
   "Código no registrado": "Unknown code", "El código {code} no pertenece a ningún {item}.": "The code {code} doesn't belong to any {item}.",
   "+ Crear {item} nuevo con este código": "+ Create a new {item} with this code", "Asignarlo a uno existente…": "Assign it to an existing one…",
-  "Elige un {item}": "Choose an {item}", "Código asignado a {name}": "Code assigned to {name}",
+  "Elige uno de la lista": "Pick one from the list", "Código asignado a {name}": "Code assigned to {name}",
 
   // Notificaciones push
   "Este navegador no admite notificaciones push": "This browser doesn't support push notifications",
@@ -140,12 +159,12 @@ const EN = {
   "Conteo rápido": "Quick count",
   "Recorre tus {locations} y anota cuánto hay de cada cosa. Lo que baje se registra como consumo para mejorar el pronóstico.":
     "Walk through your {locations} and note how much of each thing there is. Anything that went down is recorded as usage to improve the forecast.",
-  "Sin {x}": "No {x}", "mín. {q} {u}": "min. {q} {u}", "Guardar conteo": "Save count", "{n} cambio(s)": "{n} change(s)",
+  "Sin {x}": "No {x}", "mín. {q} {u}": "min. {q} {u}", "Guardar conteo": "Save count", "1 cambio": "1 change", "{n} cambios": "{n} changes",
   "No hay cambios": "No changes", "Conteo guardado ({n})": "Count saved ({n})", "No hay nada que contar todavía": "Nothing to count yet",
   "Agrega {items}": "Add {items}",
 
   // Lista de compras
-  "Se arma sola con lo que está bajo mínimo o por agotarse. Palomea lo que compres y al final pulsa «Terminar».":
+  "Se arma sola con lo que está bajo mínimo o por agotarse. Marca lo que compres y al final pulsa «Terminar».":
     "It builds itself from what's below minimum or running low. Check off what you buy and press “Finish” at the end.",
   "Copiar texto": "Copy text", "Enviar por correo": "Send by email", "Recalcular": "Recalculate",
   "Descarta tus cambios y vuelve a la sugerencia": "Discard your changes and go back to the suggestion",
@@ -156,14 +175,14 @@ const EN = {
   "{a} de {b} listos": "{a} of {b} done", " · estimado {m}": " · estimated {m}", "Terminar y sumar al inventario": "Finish and add to inventory",
   "Compras anteriores": "Past purchases", "Aún no hay compras registradas.": "No purchases recorded yet.",
   "¿Descartar tus cambios en las cantidades sugeridas?": "Discard your changes to the suggested quantities?",
-  "¿Enviarla a todos los miembros del espacio? (Cancelar = sólo a mí)": "Send it to all workspace members? (Cancel = only me)",
-  "Lista enviada a {n} correo(s)": "List sent to {n} email(s)", "Lista copiada; pégala en WhatsApp, notas, correo…": "List copied; paste it into WhatsApp, notes, email…",
+  "¿Enviarla a todos los miembros del espacio? (Cancelar = solo a mí)": "Send it to all workspace members? (Cancel = only me)",
+  "Lista enviada a 1 correo": "List sent to 1 email", "Lista enviada a {n} correos": "List sent to {n} emails", "Lista copiada; pégala en WhatsApp, notas, correo…": "List copied; paste it into WhatsApp, notes, email…",
   "¡Listo! Inventario actualizado": "Done! Inventory updated", "Lista de compras": "Shopping list",
 
   // Historial
   "Todos los movimientos de existencias.": "Every stock movement.", "Ver todos": "View all", "Sin movimientos": "No movements",
-  "Entrada": "In", "Ajuste": "Adjustment", "Merma": "Waste", "Merma (vencido)": "Waste (expired)", "Compra": "Purchase",
-  "Existencia inicial": "Initial stock", "Edición": "Edit", "Importación": "Import", "Cambio": "Change", "Queda": "Left", "Quién": "Who",
+  "Entrada": "Stock in", "Ajuste": "Adjustment", "Merma": "Waste", "Merma (vencido)": "Waste (expired)", "Compra": "Purchase",
+  "Existencia inicial": "Initial stock", "Edición": "Edited", "Importación": "Imported", "Cambio": "Change", "Queda": "Left", "Quién": "Who",
 
   // Ajustes
   "Adapta la app a tu forma de trabajar.": "Make the app fit the way you work.", "Moneda": "Currency",
@@ -176,9 +195,10 @@ const EN = {
   "Recibe un POST JSON por cada aviso. Compatible con Slack, Discord, ntfy.sh, n8n, Zapier, Make…":
     "Receives a JSON POST for each alert. Works with Slack, Discord, ntfy.sh, n8n, Zapier, Make…",
   "Terminología": "Terminology", "Cargar plantilla:": "Load template:", "Probar webhook": "Test webhook", "Guardar ajustes": "Save settings",
-  "Sólo quien administra el espacio puede cambiar los ajustes generales.": "Only the workspace admin can change the general settings.",
+  "Solo quien administra el espacio puede cambiar los ajustes generales.": "Only the workspace admin can change the general settings.",
+  "Nuevo: {item}": "New {item}", "Editar: {item}": "Edit {item}", "Cualquier {x}": "Any {x}",
   "Artículo (singular)": "Item (singular)", "Artículos (plural)": "Items (plural)", "Categoría": "Category", "Categorías": "Categories",
-  "Ubicación": "Location", "Ubicaciones": "Locations", "Proveedor": "Supplier", "Verbo reabastecer": "Restock verb", "Verbo consumir": "Use verb",
+  "Ubicación": "Location", "Ubicaciones": "Locations", "Proveedor": "Supplier", "Palabra para reabastecer": "Word for restocking", "Palabra para consumir": "Word for using",
   "Miembros": "Members", "Para invitar a alguien, comparte este código; lo usará en «Unirme»:": "To invite someone, share this code; they'll use it under “Join”:",
   "Importar / exportar": "Import / export", "CSV con columnas:": "CSV with columns:",
   ", y una por cada campo propio ({list})": ", plus one per custom field ({list})", "Si el nombre ya existe se actualiza.": "Existing names are updated.",
@@ -196,12 +216,47 @@ const EN = {
   "también para tus correos y notificaciones": "also for your emails and notifications", "Idioma del espacio": "Workspace language",
   "Se usa en el webhook y como idioma inicial de quien se une.": "Used for the webhook and as the default for people who join.",
 
+  // Servidor (avanzado)
+  "Administra": "Admin", "Miembro": "Member", "Servidor": "Server", "Importados: {a} nuevos, {b} actualizados": "Imported: {a} new, {b} updated",
+  "Definido en el archivo .env del servidor": "Set in the server's .env file", "Avanzado": "Advanced",
+  "Correo listo": "Email ready", "Correo sin configurar": "Email not set up",
+  "Ajustes de toda la instalación, para todos los espacios. Solo tú los ves porque administras el servidor.":
+    "Settings for the whole installation, across all workspaces. Only you can see them because you run the server.",
+  "Correo de salida": "Outgoing email",
+  "Con él se envían los avisos por correo y los enlaces para recuperar la contraseña.": "Used to send email alerts and password reset links.",
+  "Proveedor": "Provider", "Elige tu proveedor…": "Choose your provider…", "Otro (lo escribo yo)": "Other (enter it myself)",
+  "Servidor SMTP": "SMTP server", "Puerto": "Port", "Seguridad": "Security", "Ninguna": "None", "Usuario": "Username",
+  "Guardada. Déjala vacía para conservarla.": "Saved. Leave it empty to keep it.", "Remitente": "Sender", "(opcional)": "(optional)",
+  "Si lo dejas vacío se usa el usuario.": "If empty, the username is used.", "Borrar contraseña": "Delete password",
+  "Enviar correo de prueba": "Send test email", "Acceso": "Access", "Dirección pública": "Public address", "Usar esta": "Use this one",
+  "La dirección con la que se abre la app (túnel o dominio). Se usa en los enlaces de los correos.":
+    "The address people use to open the app (tunnel or domain). Used for links in emails.",
+  "Permitir crear espacios nuevos": "Allow creating new workspaces",
+  "Desactívalo cuando ya estén todos; los demás pueden unirse con un código de invitación.":
+    "Turn it off once everyone is in; others can still join with an invite code.",
+  "Guardar ajustes del servidor": "Save server settings", "Ajustes del servidor guardados": "Server settings saved",
+  "Abrir": "Open", "Enviando…": "Sending…",
+  "Correo de prueba enviado a {email}. Si llegó, guarda los ajustes.": "Test email sent to {email}. If it arrived, save the settings.",
+  "¿Borrar la contraseña del correo? Dejarán de enviarse correos hasta que pongas otra.":
+    "Delete the email password? No emails will be sent until you add another one.",
+  "Contraseña borrada": "Password deleted",
+  "Gmail pide una contraseña de aplicación, no la de siempre: Cuenta de Google → Seguridad → Verificación en dos pasos (actívala) → Contraseñas de aplicaciones.":
+    "Gmail needs an app password, not your usual one: Google Account → Security → 2-Step Verification (turn it on) → App passwords.",
+  "iCloud pide una contraseña específica para apps: Cuenta de Apple → Inicio de sesión y seguridad → Contraseñas específicas para apps.":
+    "iCloud needs an app-specific password: Apple Account → Sign-In and Security → App-Specific Passwords.",
+  "Yahoo pide una contraseña de aplicación: Seguridad de la cuenta → Generar contraseña de aplicación.":
+    "Yahoo needs an app password: Account security → Generate app password.",
+  "Si tienes verificación en dos pasos, usa una contraseña específica de aplicación de Zoho.":
+    "If you use two-factor authentication, use a Zoho application-specific password.",
+  "Usuario: el «login SMTP» de Brevo. Contraseña: una clave SMTP. El remitente debe estar verificado en Brevo.":
+    "Username: your Brevo “SMTP login”. Password: an SMTP key. The sender must be verified in Brevo.",
+
   // Campos propios
-  "Campos de los {items}": "{items} fields",
+  "Campos de los {items}": "Fields for {items}",
   "Datos extra que lleva cada {item} en este espacio. Se validan según su tipo, se pueden buscar y salen en el CSV. La caducidad no va aquí: se activa por {item} con «Controlar caducidad» y se lleva por lote.":
     "Extra details every {item} in this workspace has. They're validated by type, searchable and included in the CSV. Expiry doesn't go here: turn on “Track expiry” per {item} and it's tracked by batch.",
   "Aún no hay campos propios.": "No custom fields yet.", "+ Campo": "+ Field", "Guardar campos": "Save fields", "Campos guardados": "Fields saved",
-  "Ej. Marca, Lote, Talla": "E.g. Brand, Batch, Size", "Quitar campo": "Remove field",
+  "Ej. Marca, Talla, Color": "E.g. Brand, Size, Color", "Quitar campo": "Remove field",
   "Separadas por coma: Ambiente, Refrigerado, Congelado": "Comma-separated: Ambient, Refrigerated, Frozen",
   "Mostrar en la lista de {items}": "Show in the {items} list",
   "¿Quitar «{label}»? Los valores ya capturados se conservan como datos libres.": "Remove “{label}”? Values already entered are kept as free-form details.",
@@ -221,13 +276,13 @@ const EN = {
   "Activas en este dispositivo": "On for this device", "Activar en este dispositivo": "Turn on for this device",
   "El servidor no tiene correo configurado.": "The server has no email configured.", "Recibir avisos": "Receive alerts",
   "Enviarme una prueba": "Send me a test", "Recibirás avisos por correo": "You'll get alerts by email",
-  "Ya no recibirás avisos por correo": "You'll no longer get alerts by email", "push a {a}/{b} dispositivo(s)": "push to {a}/{b} device(s)",
+  "Ya no recibirás avisos por correo": "You'll no longer get alerts by email", "push a {a} de 1 dispositivo": "push to {a} of 1 device", "push a {a} de {b} dispositivos": "push to {a} of {b} devices",
   "Prueba enviada: {what}": "Test sent: {what}", "No hay canales activos para probar": "No active channels to test",
 
   // Escáner (scanner.js)
   "Escanear código": "Scan code", "Iniciando cámara…": "Starting camera…", "Apunta al código": "Point at the code",
   "Cargando lector…": "Loading scanner…", "…o escribe / usa un lector USB": "…or type it / use a USB scanner", "Usar": "Use",
-  "La cámara sólo funciona con HTTPS o en localhost. Ábrela con el túnel o tu dominio para escanear; mientras, escribe el código.":
+  "La cámara solo funciona con HTTPS o en localhost. Ábrela con el túnel o tu dominio para escanear; mientras, escribe el código.":
     "The camera only works over HTTPS or on localhost. Open the app through your tunnel or domain to scan; meanwhile, type the code.",
   "Permiso de cámara denegado. Actívalo en el navegador o escribe el código.": "Camera permission denied. Allow it in your browser or type the code.",
   "No se encontró una cámara. Escribe el código.": "No camera found. Type the code.", "No se pudo abrir la cámara.": "The camera couldn't be opened.",

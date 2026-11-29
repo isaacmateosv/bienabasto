@@ -11,11 +11,11 @@ requiere atención y te avisan.
 | Ícono | Símbolo del sistema con contador; se adapta a modo claro u oscuro | Ícono con globo de contador (rojo: agotados o vencidos) |
 | Notificaciones | Centro de notificaciones, con botón «Ver» | Toasts nativos de Windows, con botón «Ver» |
 | Inicio automático | «Abrir al iniciar sesión» (SMAppService) | «Iniciar con Windows» (registro del usuario) |
-| Dónde guarda la sesión | Llavero de macOS | Cifrada con DPAPI (sólo tu usuario de Windows) |
+| Dónde guarda la sesión | Llavero de macOS | Cifrada con DPAPI (solo tu usuario de Windows) |
 | Descarga | `BienAbasto-macOS.dmg` en Releases | `BienAbasto-Windows-x64-Setup.exe` (o portable) en Releases |
 
 **Qué muestran**: lo que requiere atención (agotado, bajo mínimo, por agotarse), los lotes por
-vencer y tu lista de compras. Puedes palomear la lista desde el menú, copiarla, marcar «usé 1» de
+vencer y tu lista de compras. Puedes marcar lo comprado desde el menú, copiarla, marcar «usé 1» de
 un lote por vencer y abrir la web en la sección correcta.
 
 **Sesión**: al conectar se crea una *sesión de dispositivo*. La contraseña no se guarda; la sesión

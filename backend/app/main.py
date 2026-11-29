@@ -22,10 +22,10 @@ from sqlmodel import select
 
 from . import config, i18n, logic, notify
 from .i18n import t
-from .auth import Ctx, current, hash_password, new_session, owner, verify_password
+from .auth import Ctx, current, hash_password, new_session, owner, server_admin, verify_password
 from .security import SecurityHeaders, guard_auth, limiter
 from .db import engine, get_db, init_db
-from .models import (Alert, Batch, Category, Item, Location, Movement, PasswordReset, PushSubscription, Session,
+from .models import (Alert, AppConfig, Batch, Category, Item, Location, Movement, PasswordReset, PushSubscription, Session,
                      ShoppingLine,
                      ShoppingList, User, Workspace, now, utc)
 from .fields import FieldError, clean_custom, normalize_defs
@@ -186,7 +186,7 @@ def dump(obj, exclude=()) -> dict:
 
 def me_payload(user: User, ws: Workspace) -> dict:
     return {
-        "user": {"id": user.id, "name": user.name, "email": user.email, "role": user.role,
+        "user": {"id": user.id, "name": user.name, "email": user.email, "role": user.role, "is_admin": user.is_admin,
                  "email_alerts": user.email_alerts, "lang": user.lang or "es"},
         "workspace": {
             **dump(ws, exclude=("terms", "join_code")),
@@ -202,7 +202,7 @@ def public_config(db: DB = Depends(get_db)):
     """Lo que el frontend necesita saber antes de iniciar sesión."""
     first_install = db.exec(select(Workspace)).first() is None
     return {
-        "signup_enabled": config.ALLOW_SIGNUP or first_install,
+        "signup_enabled": config.get("ALLOW_SIGNUP") or first_install,
         "smtp_enabled": config.smtp_enabled(),
         "push_enabled": notify.push_available(),
     }
@@ -218,7 +218,7 @@ def register(data: RegisterIn, request: Request, db: DB = Depends(get_db)):
         raise HTTPException(400, "Escribe tu nombre")
     if len(data.password) < 8:
         raise HTTPException(400, "La contraseña debe tener al menos 8 caracteres")
-    if not data.join_code and not config.ALLOW_SIGNUP and db.exec(select(Workspace)).first():
+    if not data.join_code and not config.get("ALLOW_SIGNUP") and db.exec(select(Workspace)).first():
         raise HTTPException(403, "El registro de espacios nuevos está cerrado. Pide un código de invitación.")
     if db.exec(select(User).where(User.email == email)).first():
         raise HTTPException(400, "Ese correo ya está registrado")
@@ -230,7 +230,7 @@ def register(data: RegisterIn, request: Request, db: DB = Depends(get_db)):
             raise HTTPException(404, "Código de invitación inválido")
     else:
         if data.profile not in PROFILES:
-            raise HTTPException(400, "Perfil desconocido")
+            raise HTTPException(400, "Plantilla desconocida")
         p, lang = PROFILES[data.profile], user_lang
         c = content(data.profile, lang)
         ws = Workspace(
@@ -249,8 +249,10 @@ def register(data: RegisterIn, request: Request, db: DB = Depends(get_db)):
         for loc in c["locations"]:
             db.add(Location(workspace_id=ws.id, name=loc))
         role = "owner"
+    # El primer usuario de la instalación administra el servidor
+    first_user = db.exec(select(User.id)).first() is None
     user = User(workspace_id=ws.id, email=email, name=data.name.strip(),
-                password_hash=hash_password(data.password), role=role, lang=user_lang)
+                password_hash=hash_password(data.password), role=role, lang=user_lang, is_admin=first_user)
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -294,7 +296,7 @@ def forgot_password(data: ForgotIn, request: Request, db: DB = Depends(get_db)):
         token = secrets.token_urlsafe(32)
         db.add(PasswordReset(token_hash=hashlib.sha256(token.encode()).hexdigest(), user_id=user.id))
         db.commit()
-        base = config.APP_URL or str(request.base_url).rstrip("/")
+        base = config.app_url() or str(request.base_url).rstrip("/")
         link = f"{base}/#/reset?token={token}"
         with i18n.use_lang(user.lang):
             subject = t("Recupera tu contraseña")
@@ -421,7 +423,7 @@ class PushSubIn(BaseModel):
 @app.get("/api/push/key")
 def push_key(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     if not notify.push_available():
-        raise HTTPException(501, "Push no disponible en este servidor")
+        raise HTTPException(501, "Las notificaciones push no están disponibles en este servidor")
     return {"public_key": notify.vapid_keys(db)[1]}
 
 
@@ -469,6 +471,123 @@ def test_my_notifications(ctx: Ctx = Depends(current), db: DB = Depends(get_db))
     return {"push_sent": sent, "push_devices": len(subs), "emailed": emailed}
 
 
+# ---------------- Servidor (solo quien lo administra) ----------------
+
+class ServerIn(BaseModel):
+    smtp_host: Optional[str] = None
+    smtp_port: Optional[int] = None
+    smtp_security: Optional[str] = None
+    smtp_user: Optional[str] = None
+    smtp_password: Optional[str] = None  # None o "" = conservar la guardada
+    clear_password: bool = False
+    smtp_from: Optional[str] = None
+    app_url: Optional[str] = None
+    allow_signup: Optional[bool] = None
+
+
+_SERVER_FIELDS = {"smtp_host": "SMTP_HOST", "smtp_port": "SMTP_PORT", "smtp_security": "SMTP_SECURITY",
+                  "smtp_user": "SMTP_USER", "smtp_from": "SMTP_FROM", "app_url": "APP_URL",
+                  "allow_signup": "ALLOW_SIGNUP"}
+
+
+def server_payload() -> dict:
+    return {
+        **{field: config.get(name) for field, name in _SERVER_FIELDS.items()},
+        "smtp_from_effective": config.smtp_from(),
+        "has_password": bool(config.get("SMTP_PASSWORD")),
+        "smtp_enabled": config.smtp_enabled(),
+        # Lo que viene del entorno (.env) manda y no se puede cambiar aquí
+        "locked": sorted([f for f, n in _SERVER_FIELDS.items() if config.from_env(n)]
+                         + (["smtp_password"] if config.from_env("SMTP_PASSWORD") else [])),
+    }
+
+
+def _clean_server(data: ServerIn) -> dict:
+    """Valida y devuelve {NOMBRE: texto} con lo que se va a guardar."""
+    out = {}
+    for field, name in _SERVER_FIELDS.items():
+        v = getattr(data, field)
+        if v is None or config.from_env(name):
+            continue
+        if isinstance(v, str):
+            v = v.strip()
+        if field == "smtp_host" and (" " in v or "/" in v):
+            raise HTTPException(400, "El servidor de correo no es válido")
+        if field == "smtp_port" and not 1 <= v <= 65535:
+            raise HTTPException(400, "El puerto debe estar entre 1 y 65535")
+        if field == "smtp_security" and v not in ("starttls", "ssl", "none"):
+            raise HTTPException(400, "Seguridad inválida")
+        if field == "smtp_from" and v and "@" not in v:
+            raise HTTPException(400, "El remitente debe incluir un correo")
+        if field == "app_url" and v and not re.match(r"^https?://[^\s/]+", v):
+            raise HTTPException(400, "La dirección pública debe empezar con http:// o https://")
+        out[name] = ("true" if v else "false") if isinstance(v, bool) else str(v).rstrip("/") if field == "app_url" else str(v)
+    if not config.from_env("SMTP_PASSWORD"):
+        if data.clear_password:
+            out["SMTP_PASSWORD"] = ""
+        elif data.smtp_password:
+            out["SMTP_PASSWORD"] = data.smtp_password
+    return out
+
+
+@app.get("/api/admin/server")
+def get_server_settings(ctx: Ctx = Depends(server_admin)):
+    return server_payload()
+
+
+@app.put("/api/admin/server")
+def save_server_settings(data: ServerIn, ctx: Ctx = Depends(server_admin), db: DB = Depends(get_db)):
+    for name, value in _clean_server(data).items():
+        key = config.DB_PREFIX + name
+        row = db.get(AppConfig, key)
+        if row:
+            row.value = value
+        else:
+            row = AppConfig(key=key, value=value)
+        db.add(row)
+    db.commit()
+    rows = db.exec(select(AppConfig).where(AppConfig.key.startswith(config.DB_PREFIX))).all()
+    config.load_saved({r.key[len(config.DB_PREFIX):]: r.value for r in rows})
+    log.info("Ajustes del servidor actualizados por %s", ctx.user.email)
+    return server_payload()
+
+
+@app.post("/api/admin/server/test-email")
+def test_server_email(data: ServerIn, ctx: Ctx = Depends(server_admin)):
+    """Envía un correo de prueba a quien administra con los ajustes del formulario (sin guardarlos)."""
+    pending = _clean_server(data)
+
+    def val(name):
+        return config._coerce(name, pending[name]) if name in pending else config.get(name)
+    smtp = {"host": val("SMTP_HOST"), "port": val("SMTP_PORT"), "security": val("SMTP_SECURITY"),
+            "user": val("SMTP_USER"), "password": val("SMTP_PASSWORD")}
+    smtp["from"] = val("SMTP_FROM") or smtp["user"]
+    if not smtp["host"] or not smtp["from"]:
+        raise HTTPException(400, "Escribe el servidor de correo y el remitente")
+    msg = t("Si te llegó este correo, BienAbasto ya puede enviar avisos y enlaces para recuperar contraseñas.")
+    try:
+        notify.send_email([ctx.user.email], t("Correo de prueba ✅"), msg,
+                          notify.email_html(t("Correo de prueba ✅"), [msg], "/#/ajustes"), smtp=smtp)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, t("No se pudo enviar el correo: {e}", e=_smtp_error(e)))
+    return {"sent_to": ctx.user.email}
+
+
+def _smtp_error(e: Exception) -> str:
+    """Mensaje entendible para los errores de SMTP más comunes."""
+    import smtplib
+    import socket
+    if isinstance(e, smtplib.SMTPAuthenticationError):
+        return t("el usuario o la contraseña no son correctos (en Gmail usa una contraseña de aplicación)")
+    if isinstance(e, (socket.gaierror,)):
+        return t("no se encontró el servidor de correo; revisa el nombre")
+    if isinstance(e, (socket.timeout, TimeoutError, ConnectionRefusedError)):
+        return t("el servidor no respondió; revisa el puerto y la seguridad")
+    if isinstance(e, smtplib.SMTPSenderRefused):
+        return t("el servidor rechazó el remitente; usa la misma dirección de la cuenta")
+    return str(e)
+
+
 # ---------------- Workspace / personalización ----------------
 
 @app.put("/api/workspace")
@@ -507,7 +626,7 @@ def update_workspace(data: WorkspaceIn, ctx: Ctx = Depends(owner), db: DB = Depe
 def apply_profile(profile: str, ctx: Ctx = Depends(owner), db: DB = Depends(get_db)):
     """Cambia la terminología/unidades a otro giro (no borra datos)."""
     if profile not in PROFILES:
-        raise HTTPException(400, "Perfil desconocido")
+        raise HTTPException(400, "Plantilla desconocida")
     ws = db.get(Workspace, ctx.ws.id)
     lang = i18n.lang()
     ws.profile, ws.terms, ws.units = profile, profile_terms(profile, lang), content(profile, lang)["units"]
@@ -545,7 +664,7 @@ def test_webhook(ctx: Ctx = Depends(owner)):
 @app.get("/api/members")
 def members(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     us = db.exec(select(User).where(User.workspace_id == ctx.ws.id)).all()
-    return [{"id": u.id, "name": u.name, "email": u.email, "role": u.role} for u in us]
+    return [{"id": u.id, "name": u.name, "email": u.email, "role": u.role, "is_admin": u.is_admin} for u in us]
 
 
 # ---------------- Catálogos (categorías / ubicaciones) ----------------
@@ -613,7 +732,7 @@ def validate_item(data: ItemIn, ctx: Ctx, db: DB, item_id: Optional[int] = None)
         if oid is not None:
             o = db.get(model, oid)
             if not o or o.workspace_id != ctx.ws.id:
-                raise HTTPException(400, "Categoría/ubicación inválida")
+                raise HTTPException(400, "Categoría o ubicación inválida")
     data.code = (data.code or "").strip() or None
     if data.code:
         dup = db.exec(select(Item).where(Item.workspace_id == ctx.ws.id, Item.code == data.code,

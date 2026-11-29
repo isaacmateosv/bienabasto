@@ -61,7 +61,9 @@ class User(SQLModel, table=True):
     email: str = Field(index=True, unique=True)
     name: str
     password_hash: str
-    role: str = "member"  # owner | member
+    role: str = "member"  # owner | member  (dentro de su espacio)
+    # Administra el servidor (correo, dirección pública, registro). El primer usuario lo es.
+    is_admin: bool = False
     lang: str = "es"  # idioma de la interfaz, correos y notificaciones (es | en)
     # Recibir avisos por correo (sólo si el servidor tiene SMTP configurado)
     email_alerts: bool = True

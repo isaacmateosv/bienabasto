@@ -145,7 +145,9 @@ def evaluate(item: Item, ws: Workspace, rate: float, exp: Optional[dict] = None)
         level, reason = "low", t("Bajo el mínimo ({q} {u})", q=fmt(item.min_quantity), u=item.unit) + extra
     elif days_left is not None and days_left <= horizon:
         level = "forecast"
-        reason = t("Se agota en ~{n} día(s) según tu consumo", n=math.ceil(days_left)) + extra
+        days = math.ceil(days_left)
+        reason = (t("Se agota en ~1 día según tu consumo") if days <= 1
+                  else t("Se agota en ~{n} días según tu consumo", n=days)) + extra
     else:
         level, reason = "ok", ""
 

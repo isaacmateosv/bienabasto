@@ -22,13 +22,13 @@ def register(c, email, **kw):
 
 def test_errors_follow_request_language():
     assert client("en").post("/api/auth/login", json={"email": "x@x.com", "password": "nope"}).json()["detail"] == \
-        "Wrong email or password"
+        "Incorrect email or password"
     assert client("es").post("/api/auth/login", json={"email": "x@x.com", "password": "nope"}).json()["detail"] == \
         "Correo o contraseña incorrectos"
     # Sin X-Lang se usa Accept-Language
     r = client().post("/api/auth/login", json={"email": "x@x.com", "password": "nope"},
                       headers={"Accept-Language": "en-US,en;q=0.9"})
-    assert r.json()["detail"] == "Wrong email or password"
+    assert r.json()["detail"] == "Incorrect email or password"
     assert r.headers["content-language"] == "en"
 
 

@@ -2,6 +2,7 @@
 
   python -m app.cli reset-password correo@ejemplo.com      (pide la contraseña nueva)
   python -m app.cli users                                  (lista usuarios y espacios)
+  python -m app.cli make-admin correo@ejemplo.com          (le da la administración del servidor)
 
 Con Docker:
   docker compose exec app python -m app.cli reset-password correo@ejemplo.com
@@ -36,11 +37,25 @@ def reset_password(email: str) -> int:
         return 0
 
 
+def make_admin(email: str) -> int:
+    with DB(engine) as db:
+        user = db.exec(select(User).where(User.email == email.strip().lower())).first()
+        if not user:
+            print(f"No existe un usuario con el correo {email}")
+            return 1
+        user.is_admin = True
+        db.add(user)
+        db.commit()
+        print(f"{user.email} ahora administra el servidor (Ajustes → Servidor).")
+        return 0
+
+
 def list_users() -> int:
     with DB(engine) as db:
         spaces = {w.id: w.name for w in db.exec(select(Workspace))}
         for u in db.exec(select(User).order_by(User.workspace_id)):
-            print(f"{u.email:35} {u.role:7} {spaces.get(u.workspace_id, '?')}")
+            admin = "  [admin servidor]" if u.is_admin else ""
+            print(f"{u.email:35} {u.role:7} {spaces.get(u.workspace_id, '?')}{admin}")
     return 0
 
 
@@ -48,6 +63,8 @@ def main(argv) -> int:
     init_db()
     if len(argv) >= 2 and argv[0] == "reset-password":
         return reset_password(argv[1])
+    if len(argv) >= 2 and argv[0] == "make-admin":
+        return make_admin(argv[1])
     if argv[:1] == ["users"]:
         return list_users()
     print(__doc__)

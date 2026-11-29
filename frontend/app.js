@@ -25,15 +25,26 @@ const daysText = (n) => (n < 0 ? L(n === -1 ? "venció hace 1 día" : "venció h
 async function api(path, opts = {}) {
   const headers = { "Content-Type": "application/json", "X-Lang": LANG };
   if (S.token) headers.Authorization = "Bearer " + S.token;
-  const res = await fetch("/api" + path, {
-    method: opts.method || "GET", headers,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch("/api" + path, {
+      method: opts.method || "GET", headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) {
+    // fetch solo falla así sin respuesta: servidor apagado, sin red, túnel caído o página abierta como archivo.
+    throw new Error(location.protocol === "file:"
+      ? L("Abre BienAbasto desde la dirección del servidor (p. ej. http://localhost:8000), no como archivo")
+      : navigator.onLine === false ? L("Sin conexión a internet")
+      : L("No se pudo conectar con el servidor. Revisa que esté encendido e inténtalo de nuevo."));
+  }
   if (res.status === 401 && !path.startsWith("/auth")) { logoutLocal(); throw new Error(L("Sesión expirada")); }
   const ct = res.headers.get("content-type") || "";
   const data = ct.includes("json") ? await res.json() : await res.text();
   if (!res.ok) {
-    let msg = data?.detail || "Error";
+    let msg = data?.detail || ([502, 503, 504].includes(res.status)
+      ? L("El servidor no responde ({code}). Inténtalo en un momento.", { code: res.status })
+      : L("Error del servidor ({code})", { code: res.status }));
     if (Array.isArray(msg)) msg = L("Revisa los datos: ") + msg.map((d) => d.loc?.slice(-1)[0]).join(", ");
     throw new Error(msg);
   }
@@ -63,6 +74,8 @@ async function changeLang(lang) {
     try { S.me = await api("/me", { method: "PUT", body: { lang } }); } catch (e) { /* sin conexión: queda local */ }
     await pollAlerts(false);
     shell();
+  } else if (location.hash.startsWith("#/ayuda")) {
+    renderPublicHelp();
   } else {
     renderAuth(S.authMode || "login");
   }
@@ -86,37 +99,73 @@ async function renderAuth(mode = "login") {
   if (mode === "new" && !signup) mode = "login";
   S.authMode = mode;
   document.title = "BienAbasto";
+  const HEAD = {
+    login: [L("Inicia sesión"), L("Entra con tu correo y contraseña.")],
+    new: [L("Crea tu espacio"), L("Tu cuenta y un espacio nuevo para tu inventario, en un paso.")],
+    join: [L("Únete a un espacio"), L("Usa el código de invitación que te compartieron.")],
+  }[mode];
+  const pw = (name, label, ac, min, hint = "") => `
+        <label class="field">${label}
+          <span class="pw"><input name="${name}" type="password" required minlength="${min}" autocomplete="${ac}">
+            <button type="button" class="pw-toggle" aria-label="${L("Mostrar contraseña")}" aria-pressed="false">${L("Mostrar")}</button></span>
+          ${hint ? `<span class="hint">${hint}</span>` : ""}</label>`;
   $("#app").innerHTML = `
-  <div class="auth-top">${langSwitch()}</div>
-  <div class="auth">
-    <div class="brand" style="justify-content:center;font-size:20px;margin-bottom:12px">
-      <img src="/static/icon.svg" alt=""> ${L("BienAbasto")}</div>
-    <p class="sub" style="text-align:center">${L("Lleva el control de lo que tienes y genera tu lista de compras automáticamente.")}</p>
-    <div class="card">
-      <div class="tabs">
-        <button data-m="login" class="${mode === "login" ? "on" : ""}">${L("Entrar")}</button>
-        ${signup ? `<button data-m="new" class="${mode === "new" ? "on" : ""}">${L("Crear espacio")}</button>` : ""}
-        <button data-m="join" class="${mode === "join" ? "on" : ""}">${L("Unirme")}</button>
+  <div class="auth-wrap">
+    <aside class="auth-hero" aria-hidden="true">
+      <div class="auth-logo"><img src="/static/icon.svg" alt=""> BienAbasto</div>
+      <div>
+        <h1>${L("Siempre bien abastecido.")}</h1>
+        <p>${L("Lleva el control de lo que tienes y genera tu lista de compras automáticamente.")}</p>
+        <ul class="auth-points">
+          <li>${L("Lista de compras automática, con cantidades")}</li>
+          <li>${L("Avisos antes de que algo se acabe o venza")}</li>
+          <li>${L("Para hogar, restaurante, tienda u oficina")}</li>
+        </ul>
       </div>
-      <form class="stack" id="auth-form">
-        ${mode !== "login" ? `<label>${L("Tu nombre")}<input name="name" required autocomplete="name"></label>` : ""}
-        <label>${L("Correo")}<input name="email" type="email" required autocomplete="email"></label>
-        <label>${L("Contraseña")}<input name="password" type="password" required minlength="${mode === "login" ? 1 : 8}"
-          autocomplete="${mode === "login" ? "current-password" : "new-password"}">
-          ${mode !== "login" ? `<div class="hint">${L("Mínimo 8 caracteres.")}</div>` : ""}</label>
-        ${mode === "new" ? `
-          <label>${L("Nombre del espacio")}<input name="workspace_name" placeholder="${L("Ej. Casa, Restaurante Centro")}" required></label>
-          <div><label>${L("¿Para qué lo usarás?")} <span class="hint">${L("(ajusta términos y catálogos; podrás cambiarlo)")}</span></label>
-          <div class="profiles" style="margin-top:6px">
-            ${Object.entries(profiles).map(([k, p], i) => `<label><input type="radio" name="profile" value="${k}" ${k === "hogar" || (!profiles.hogar && i === 0) ? "checked" : ""}>${esc(p.label)}</label>`).join("")}
-          </div></div>` : ""}
-        ${mode === "join" ? `<label>${L("Código de invitación")}<input name="join_code" required placeholder="${L("Ej. A1B2C3")}" style="text-transform:uppercase"></label>
-          <p class="hint">${L("Pídele el código a quien administra el espacio (Ajustes → Miembros).")}</p>` : ""}
-        <button class="btn primary" type="submit">${L(mode === "login" ? "Entrar" : mode === "new" ? "Crear y empezar" : "Unirme")}</button>
-        ${mode === "login" ? `<button type="button" class="btn sm" id="forgot" style="align-self:center;border:0;background:none;color:var(--brand)">${L("¿Olvidaste tu contraseña?")}</button>` : ""}
-      </form>
-    </div>
+      <small>${L("Código abierto · tus datos en tu servidor")}</small>
+    </aside>
+    <main class="auth-main">
+      <div class="auth-top">${langSwitch()}</div>
+      <div class="auth">
+        <div class="auth-logo-m"><img src="/static/icon.svg" alt=""> BienAbasto</div>
+        <h2 class="auth-title">${HEAD[0]}</h2>
+        <p class="auth-sub">${HEAD[1]}</p>
+        <div class="tabs" role="tablist">
+          <button role="tab" aria-selected="${mode === "login"}" data-m="login" class="${mode === "login" ? "on" : ""}">${L("Entrar")}</button>
+          ${signup ? `<button role="tab" aria-selected="${mode === "new"}" data-m="new" class="${mode === "new" ? "on" : ""}">${L("Crear espacio")}</button>` : ""}
+          <button role="tab" aria-selected="${mode === "join"}" data-m="join" class="${mode === "join" ? "on" : ""}">${L("Unirme")}</button>
+        </div>
+        <form class="stack" id="auth-form">
+          ${mode !== "login" ? `<label class="field">${L("Tu nombre")}<input name="name" required autocomplete="name"></label>` : ""}
+          <label class="field">${L("Correo")}<input name="email" type="email" required autocomplete="email" placeholder="${L("tu@correo.com")}"></label>
+          ${mode === "login" ? pw("password", L("Contraseña"), "current-password", 1)
+            : pw("password", L("Contraseña"), "new-password", 8, L("Mínimo 8 caracteres.")) + pw("password2", L("Repite la contraseña"), "new-password", 8)}
+          ${mode === "new" ? `
+            <label class="field">${L("Nombre del espacio")}<input name="workspace_name" placeholder="${L("Ej. Casa, Restaurante Centro")}" required></label>
+            <div><span class="field">${L("¿Para qué lo usarás?")}</span>
+            <span class="hint">${L("(ajusta términos y catálogos; podrás cambiarlo)")}</span>
+            <div class="profiles" style="margin-top:8px">
+              ${Object.entries(profiles).map(([k, p], i) => `<label><input type="radio" name="profile" value="${k}" ${k === "hogar" || (!profiles.hogar && i === 0) ? "checked" : ""}>${esc(p.label)}</label>`).join("")}
+            </div></div>` : ""}
+          ${mode === "join" ? `<label class="field">${L("Código de invitación")}<input name="join_code" required placeholder="${L("Ej. A1B2C3")}" style="text-transform:uppercase">
+            <span class="hint">${L("Pídele el código a quien administra el espacio (Ajustes → Miembros).")}</span></label>` : ""}
+          <button class="btn primary lg" type="submit">${L(mode === "login" ? "Entrar" : mode === "new" ? "Crear y empezar" : "Unirme")}</button>
+          ${mode === "login" ? `<button type="button" class="link-btn" id="forgot">${L("¿Olvidaste tu contraseña?")}</button>` : ""}
+        </form>
+        ${mode === "login" && signup ? `<p class="auth-alt">${L("¿Primera vez?")} <button type="button" class="link-btn" data-go="new">${L("Crea tu espacio")}</button></p>`
+          : mode !== "login" ? `<p class="auth-alt">${L("¿Ya tienes cuenta?")} <button type="button" class="link-btn" data-go="login">${L("Inicia sesión")}</button></p>` : ""}
+        <p class="auth-alt" style="margin-top:10px"><a href="#/ayuda" class="link-btn">📖 ${L("Manual de uso")}</a></p>
+      </div>
+    </main>
   </div>`;
+  $$("[data-go]").forEach((b) => (b.onclick = () => renderAuth(b.dataset.go)));
+  $$(".pw-toggle").forEach((b) => (b.onclick = () => {
+    const i = b.previousElementSibling, show = i.type === "password";
+    i.type = show ? "text" : "password";
+    b.textContent = show ? L("Ocultar") : L("Mostrar");
+    b.setAttribute("aria-pressed", show);
+    i.focus();
+  }));
   $$(".tabs button").forEach((b) => (b.onclick = () => renderAuth(b.dataset.m)));
   if ($("#forgot")) $("#forgot").onclick = run(async () => {
     if (!S.cfg?.smtp_enabled) return toast(L("Pide a quien administra el servidor que restablezca tu contraseña"), true);
@@ -127,7 +176,12 @@ async function renderAuth(mode = "login") {
   });
   $("#auth-form").onsubmit = run(async (ev) => {
     ev.preventDefault();
-    const body = { ...Object.fromEntries(new FormData(ev.target)), lang: LANG };
+    const { password2, ...form } = Object.fromEntries(new FormData(ev.target));
+    if (mode !== "login" && form.password !== password2) {
+      ev.target.password2.focus();
+      return toast(L("Las contraseñas no coinciden"), true);
+    }
+    const body = { ...form, lang: LANG };
     const r = await api(mode === "login" ? "/auth/login" : "/auth/register", { method: "POST", body });
     S.token = r.token;
     localStorage.setItem("token", r.token);
@@ -145,6 +199,7 @@ const ROUTES = {
   compras: { ico: "☰", label: () => T("shopping_list"), view: viewShopping },
   historial: { ico: "↺", label: () => L("Historial"), view: viewHistory, hideM: true },
   ajustes: { ico: "⚙", label: () => L("Ajustes"), view: viewSettings },
+  ayuda: { ico: "?", label: () => L("Ayuda"), view: viewHelp, hideM: true },
 };
 
 function shell() {
@@ -162,7 +217,7 @@ function shell() {
         </a>`).join("")}
       <div class="spacer"></div>
       <div class="hide-m nav-lang">${langSwitch()}</div>
-      <a href="#" id="logout" class="hide-m"><span class="ico">⎋</span><span>${L("Salir")}</span></a>
+      <a href="#" id="logout" class="hide-m"><span class="ico">⎋</span><span>${L("Cerrar sesión")}</span></a>
     </nav>
     <main id="view"></main>
   </div>`;
@@ -293,7 +348,7 @@ function openItemModal(it, reload, preset = {}) {
   const defKeys = new Set(defs.map((d) => d.key));
   const custom = Object.entries(it.custom || {}).filter(([k]) => !defKeys.has(k));  // campos libres
   modal(`
-    <h3>${L(isNew ? "Nuevo" : "Editar")}: ${esc(T("item").toLowerCase())}</h3>
+    <h3>${L(isNew ? "Nuevo: {item}" : "Editar: {item}", { item: esc(T("item").toLowerCase()) })}</h3>
     <form class="form" id="item-form">
       <label class="full">${L("Nombre")}<input name="name" value="${esc(it.name)}" required></label>
       <label>${esc(T("category"))}<select name="category_id">${opt(S.cats, it.category_id)}</select></label>
@@ -324,7 +379,7 @@ function openItemModal(it, reload, preset = {}) {
         ${!isNew && it.track_expiry ? `<div id="batches" style="margin-top:10px"><span class="hint">${L("Cargando lotes…")}</span></div>` : ""}
         ${!isNew && !it.track_expiry ? `<div class="hint" style="margin-top:6px">${L("Al activarlo, lo que ya tienes queda como un lote «sin fecha» que puedes fechar después.")}</div>` : ""}
       </div>
-      <div class="full"><label>${L("Otros datos")} <span class="hint">${L("(libres, sólo para este {item}; los campos fijos se definen en Ajustes)", { item: esc(T("item").toLowerCase()) })}</span></label>
+      <div class="full"><label>${L("Otros datos")} <span class="hint">${L("(libres, solo para este {item}; los campos fijos se definen en Ajustes)", { item: esc(T("item").toLowerCase()) })}</span></label>
         <div id="custom" class="stack" style="margin-top:6px">${custom.map(([k, v]) => customRow(k, v)).join("")}</div>
         <button type="button" class="btn sm" id="add-custom" style="margin-top:6px">${L("+ Dato")}</button></div>
     </form>
@@ -525,7 +580,7 @@ async function unknownCode(code, reload, mode) {
     $("#create", root).onclick = () => { close(); openItemModal(null, reload, { code }); };
     if ($("#do-assign", root)) $("#do-assign", root).onclick = run(async () => {
       const it = items.find((i) => i.id === +$("#assign", root).value);
-      if (!it) return toast(L("Elige un {item}", { item: T("item").toLowerCase() }));
+      if (!it) return toast(L("Elige uno de la lista"));
       const updated = await api(`/items/${it.id}`, { method: "PUT", body: { ...it, code } });
       close(); toast(L("Código asignado a {name}", { name: it.name }));
       if (mode === "shopping") return shoppingScan(updated, reload);
@@ -617,13 +672,13 @@ async function viewInventory(el) {
   const p = params();
   const state = { q: "", f: p.get("f") || "", cat: "", loc: "" };
   el.innerHTML = `
-    <div class="row between"><div><h1>${esc(T("items"))}</h1><p class="sub">${L("Usa − / + al consumir o reponer; toca un renglón para editarlo.")}</p></div>
+    <div class="row between"><div><h1>${esc(T("items"))}</h1><p class="sub">${L("Usa − / + al consumir o reponer; toca una fila para editarla.")}</p></div>
       <span class="row"><button class="btn" id="scan" title="${L("Escanear código de barras")}">${L("📷 Escanear")}</button><button class="btn primary" id="new">${L("+ Nuevo")}</button></span></div>
     <div class="toolbar">
       <input id="q" type="search" placeholder="${L("Buscar…")}" aria-label="${L("Buscar")}">
       <select id="f" aria-label="${L("Estado")}"><option value="">${L("Todos")}</option>${["ok", "forecast", "low", "out"].map((k) => `<option value="${k}" ${state.f === k ? "selected" : ""}>${LEVEL[k]}</option>`).join("")}<option value="need" ${state.f === "need" ? "selected" : ""}>${L("Requieren atención")}</option><option value="exp" ${state.f === "exp" ? "selected" : ""}>${L("Por vencer o vencidos")}</option><option value="tracked" ${state.f === "tracked" ? "selected" : ""}>${L("Con control de caducidad")}</option></select>
-      <select id="cat" aria-label="${esc(T("category"))}"><option value="">${esc(T("categories"))}: todas</option>${S.cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
-      <select id="loc" aria-label="${esc(T("location"))}"><option value="">${esc(T("locations"))}: todas</option>${S.locs.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+      <select id="cat" aria-label="${esc(T("category"))}"><option value="">${L("Cualquier {x}", { x: esc(T("category").toLowerCase()) })}</option>${S.cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+      <select id="loc" aria-label="${esc(T("location"))}"><option value="">${L("Cualquier {x}", { x: esc(T("location").toLowerCase()) })}</option>${S.locs.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
     </div>
     <div class="list" id="items"></div>`;
   const listEl = $("#items", el);
@@ -674,7 +729,7 @@ async function viewCount(el) {
   const changed = () => $$(".count-input", el).filter((i) => i.value !== "" && +i.value !== +i.dataset.orig);
   form.oninput = (e) => {
     e.target.closest("tr")?.classList.toggle("changed", e.target.value !== "" && +e.target.value !== +e.target.dataset.orig);
-    const n = changed().length; $("#changed-n", el).textContent = n ? L("{n} cambio(s)", { n }) : "";
+    const n = changed().length; $("#changed-n", el).textContent = n ? (n === 1 ? L("1 cambio") : L("{n} cambios", { n })) : "";
   };
   form.onsubmit = run(async (ev) => {
     ev.preventDefault();
@@ -703,7 +758,7 @@ async function viewShopping(el) {
       <button class="btn sm" data-del="${l.id}" aria-label="${L("Quitar {name}", { name: esc(l.name) })}" title="${L("Quitar")}">✕</button></div>`;
     el.innerHTML = `
       <div class="row between"><div><h1>${esc(T("shopping_list"))}</h1>
-        <p class="sub">${L("Se arma sola con lo que está bajo mínimo o por agotarse. Palomea lo que compres y al final pulsa «Terminar».")}</p></div>
+        <p class="sub">${L("Se arma sola con lo que está bajo mínimo o por agotarse. Marca lo que compres y al final pulsa «Terminar».")}</p></div>
         <div class="row"><button class="btn sm" id="scan">${L("📷 Escanear")}</button><button class="btn sm" id="copy">${L("Copiar texto")}</button>${S.cfg?.smtp_enabled ? `<button class="btn sm" id="mail">${L("Enviar por correo")}</button>` : ""}<button class="btn sm" id="reset" title="${L("Descarta tus cambios y vuelve a la sugerencia")}">${L("Recalcular")}</button></div></div>
       <form class="row" id="add" style="margin-bottom:6px">
         <input name="label" list="all-items" placeholder="${L("Agregar algo más a la lista…")}" class="grow" style="flex:1;min-width:180px" required>
@@ -733,9 +788,9 @@ async function viewShopping(el) {
     $("#reset", el).onclick = run(async () => { if (confirm(L("¿Descartar tus cambios en las cantidades sugeridas?"))) draw(await api("/shopping/reset", { method: "POST" })); });
     $("#scan", el).onclick = () => startScan(async () => draw(await api("/shopping")), "shopping");
     if ($("#mail", el)) $("#mail", el).onclick = run(async () => {
-      const all = S.me.workspace && confirm(L("¿Enviarla a todos los miembros del espacio? (Cancelar = sólo a mí)"));
+      const all = S.me.workspace && confirm(L("¿Enviarla a todos los miembros del espacio? (Cancelar = solo a mí)"));
       const r = await api("/shopping/email", { method: "POST", body: { to: all ? "all" : "me" } });
-      toast(L("Lista enviada a {n} correo(s)", { n: r.sent_to }));
+      toast(r.sent_to === 1 ? L("Lista enviada a 1 correo") : L("Lista enviada a {n} correos", { n: r.sent_to }));
     });
     $("#copy", el).onclick = run(async () => {
       const txt = `${T("shopping_list")} – ${S.me.workspace.name}\n` + Object.entries(groups).sort().map(([g, ls]) => `\n${g}:\n` + ls.map((l) => `- ${l.name}: ${num(l.quantity)} ${l.unit || ""}`.trim()).join("\n")).join("\n");
@@ -747,7 +802,7 @@ async function viewShopping(el) {
     });
     api("/shopping/history").then((h) => {
       const hEl = $("#history", el); if (!hEl) return;
-      hEl.innerHTML = h.length ? h.map((s) => `<details class="card"><summary>${fmtDate(s.completed_at)} · ${s.lines.length} ${esc(T("items").toLowerCase())}${s.est_total ? ` · ${money(s.est_total)}` : ""}</summary>
+      hEl.innerHTML = h.length ? h.map((s) => `<details class="card"><summary>${fmtDate(s.completed_at)} · ${s.lines.length} ${esc(T(s.lines.length === 1 ? "item" : "items").toLowerCase())}${s.est_total ? ` · ${money(s.est_total)}` : ""}</summary>
         <ul>${s.lines.map((l) => `<li>${esc(l.name)}: ${num(l.quantity)} ${esc(l.unit || "")}</li>`).join("")}</ul></details>`).join("") : `<span class="hint">${L("Aún no hay compras registradas.")}</span>`;
     });
   };
@@ -776,11 +831,12 @@ async function viewSettings(el) {
   const [members, profiles] = await Promise.all([api("/members"), api("/profiles")]);
   const termKeys = [["item", "Artículo (singular)"], ["items", "Artículos (plural)"], ["category", "Categoría"], ["categories", "Categorías"],
     ["location", "Ubicación"], ["locations", "Ubicaciones"], ["supplier", "Proveedor"], ["shopping_list", "Lista de compras"],
-    ["restock", "Verbo reabastecer"], ["consume", "Verbo consumir"]];
+    ["restock", "Palabra para reabastecer"], ["consume", "Palabra para consumir"]];
   const chips = (list, kind) => `<div class="chips">${list.map((c) => `<span class="chip">${esc(c.name)}<button data-rn="${kind}:${c.id}" title="${L("Renombrar")}" aria-label="Renombrar ${esc(c.name)}">✎</button><button data-rm="${kind}:${c.id}" title="${L("Eliminar")}" aria-label="Eliminar ${esc(c.name)}">×</button></span>`).join("")}</div>
     <form class="row" data-add="${kind}" style="margin-top:8px"><input name="name" placeholder="${L("Agregar…")}" required style="flex:1"><button class="btn sm">${L("Agregar")}</button></form>`;
   el.innerHTML = `
-    <h1>${L("Ajustes")}</h1><p class="sub">${L("Adapta la app a tu forma de trabajar.")}</p>
+    <div class="row between"><h1>${L("Ajustes")}</h1><a class="btn sm" href="#/ayuda">📖 ${L("Manual de uso")}</a></div>
+    <p class="sub">${L("Adapta la app a tu forma de trabajar.")}</p>
     ${isOwner ? `
     <form class="card" id="ws-form">
       <h2 style="margin-top:0">${L("General")}</h2>
@@ -808,23 +864,25 @@ async function viewSettings(el) {
       <div class="actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
         ${ws.webhook_url ? `<button type="button" class="btn" id="test-hook">${L("Probar webhook")}</button>` : ""}
         <button class="btn primary">${L("Guardar ajustes")}</button></div>
-    </form>` : `<div class="card hint">${L("Sólo quien administra el espacio puede cambiar los ajustes generales.")}</div>`}
+    </form>` : `<div class="card hint">${L("Solo quien administra el espacio puede cambiar los ajustes generales.")}</div>`}
     ${isOwner ? `<div class="card" style="margin-top:14px" id="fields-card"></div>` : ""}
     <div class="card" style="margin-top:14px"><h2 style="margin-top:0">${esc(T("categories"))}</h2>${chips(S.cats, "categories")}
       <h2>${esc(T("locations"))}</h2>${chips(S.locs, "locations")}</div>
     <div class="card" style="margin-top:14px"><h2 style="margin-top:0">${L("Miembros")}</h2>
-      <table><tbody>${members.map((m) => `<tr><td>${esc(m.name)}</td><td class="hint">${esc(m.email)}</td><td>${m.role === "owner" ? "Administrador" : "Miembro"}</td></tr>`).join("")}</tbody></table>
+      <table><tbody>${members.map((m) => `<tr><td>${esc(m.name)}</td><td class="hint">${esc(m.email)}</td><td>${m.role === "owner" ? L("Administra") : L("Miembro")}${m.is_admin ? ` <span class="pill">${L("Servidor")}</span>` : ""}</td></tr>`).join("")}</tbody></table>
       ${isOwner ? `<p>${L("Para invitar a alguien, comparte este código; lo usará en «Unirme»:")}</p>
         <div class="row"><span class="code">${esc(ws.join_code)}</span><button class="btn sm" id="rotate">${L("Generar otro")}</button></div>` : ""}</div>
     <div class="card" style="margin-top:14px"><h2 style="margin-top:0">${L("Importar / exportar")}</h2>
       <p class="hint">${L("CSV con columnas:")} name, code, category, location, unit, quantity, min_quantity, target_quantity, pack_size, lead_time_days, supplier, unit_cost, notes, track_expiry${fieldDefs().length ? L(", y una por cada campo propio ({list})", { list: fieldDefs().map((d) => esc(d.label)).join(", ") }) : ""}. ${L("Si el nombre ya existe se actualiza.")}</p>
       <div class="row"><button class="btn" id="export">${L("Exportar CSV")}</button>
         <label class="btn" style="color:var(--text)">${L("Importar CSV")}<input type="file" id="import" accept=".csv,text/csv" hidden></label></div></div>
+    ${S.me.user.is_admin ? `<div class="card" style="margin-top:14px" id="server-card"></div>` : ""}
     <div class="card" style="margin-top:14px"><h2 style="margin-top:0">${L("Mi cuenta")}</h2>
       <div class="row between" style="margin-bottom:12px"><span>${L("Idioma")} <span class="hint">· ${L("también para tus correos y notificaciones")}</span></span>${langSwitch()}</div>
       <form class="form" id="pw-form">
         <label>${L("Contraseña actual")}<input name="current" type="password" required autocomplete="current-password"></label>
         <label>${L("Nueva contraseña")}<input name="new" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label>${L("Repite la nueva")}<input name="new2" type="password" required minlength="8" autocomplete="new-password"></label>
         <div class="row" style="align-items:flex-end"><button class="btn">${L("Cambiar contraseña")}</button></div>
       </form>
       <h2>${L("Sesiones y dispositivos")}</h2>
@@ -837,6 +895,7 @@ async function viewSettings(el) {
     <h2 style="margin-top:0">${L("Mis notificaciones")}</h2><div class="hint">${L("Cargando…")}</div></div>`);
   renderMyNotifications($("#my-notif", el));
   if ($("#fields-card", el)) renderFieldEditor($("#fields-card", el));
+  if ($("#server-card", el)) renderServerSettings($("#server-card", el), () => renderMyNotifications($("#my-notif", el)));
 
   const reloadMe = async () => { const r = await api("/me"); S.me = r; };
   if (isOwner) {
@@ -881,12 +940,14 @@ async function viewSettings(el) {
   $("#import", el).onchange = run(async (e) => {
     const file = e.target.files[0]; if (!file) return;
     const r = await api("/items/import", { method: "POST", body: { csv: await file.text() } });
-    toast(`Importados: ${r.created} nuevos, ${r.updated} actualizados`); pollAlerts(); e.target.value = "";
+    toast(L("Importados: {a} nuevos, {b} actualizados", { a: r.created, b: r.updated })); pollAlerts(); e.target.value = "";
   });
   $("#logout2", el).onclick = run(async () => { await api("/auth/logout", { method: "POST" }).catch(() => {}); logoutLocal(); });
   $("#pw-form", el).onsubmit = run(async (ev) => {
     ev.preventDefault();
-    await api("/me/password", { method: "POST", body: Object.fromEntries(new FormData(ev.target)) });
+    const { new2, ...f } = Object.fromEntries(new FormData(ev.target));
+    if (f.new !== new2) { ev.target.new2.focus(); return toast(L("Las contraseñas no coinciden"), true); }
+    await api("/me/password", { method: "POST", body: f });
     ev.target.reset(); toast(L("Contraseña actualizada; se cerraron tus otras sesiones"));
   });
 }
@@ -917,7 +978,7 @@ function renderFieldEditor(box) {
   let defs = fieldDefs().map((d) => ({ ...d }));
   const row = (d, i) => `<div class="card field-row" data-i="${i}" style="padding:10px;box-shadow:none">
     <div class="form" style="grid-template-columns:2fr 1.3fr auto">
-      <label>${L("Nombre")}<input data-p="label" value="${esc(d.label)}" placeholder="${L("Ej. Marca, Lote, Talla")}" required></label>
+      <label>${L("Nombre")}<input data-p="label" value="${esc(d.label)}" placeholder="${L("Ej. Marca, Talla, Color")}" required></label>
       <label>${L("Tipo")}<select data-p="type">${Object.entries(FIELD_TYPES).map(([k, v]) => `<option value="${k}" ${d.type === k ? "selected" : ""}>${L(v)}</option>`).join("")}</select></label>
       <div class="row" style="align-self:end;flex-wrap:nowrap">
         <button type="button" class="btn icon" data-mv="-1" ${i === 0 ? "disabled" : ""} aria-label="${L("Subir")}">↑</button>
@@ -961,6 +1022,113 @@ function renderFieldEditor(box) {
   draw();
 }
 
+// ---------- Ajustes del servidor (solo quien lo administra) ----------
+const SMTP_PRESETS = {
+  gmail: { label: "Gmail", host: "smtp.gmail.com", port: 587, security: "starttls",
+    help: "Gmail pide una contraseña de aplicación, no la de siempre: Cuenta de Google → Seguridad → Verificación en dos pasos (actívala) → Contraseñas de aplicaciones.",
+    link: "https://myaccount.google.com/apppasswords" },
+  icloud: { label: "iCloud", host: "smtp.mail.me.com", port: 587, security: "starttls",
+    help: "iCloud pide una contraseña específica para apps: Cuenta de Apple → Inicio de sesión y seguridad → Contraseñas específicas para apps.",
+    link: "https://account.apple.com" },
+  yahoo: { label: "Yahoo", host: "smtp.mail.yahoo.com", port: 465, security: "ssl",
+    help: "Yahoo pide una contraseña de aplicación: Seguridad de la cuenta → Generar contraseña de aplicación." },
+  zoho: { label: "Zoho Mail", host: "smtp.zoho.com", port: 465, security: "ssl",
+    help: "Si tienes verificación en dos pasos, usa una contraseña específica de aplicación de Zoho." },
+  brevo: { label: "Brevo", host: "smtp-relay.brevo.com", port: 587, security: "starttls",
+    help: "Usuario: el «login SMTP» de Brevo. Contraseña: una clave SMTP. El remitente debe estar verificado en Brevo." },
+};
+
+async function renderServerSettings(box, onChange) {
+  const s = await api("/admin/server");
+  const locked = (k) => s.locked.includes(k);
+  const dis = (k) => (locked(k) ? `disabled title="${L("Definido en el archivo .env del servidor")}"` : "");
+  const lockHint = (k) => (locked(k) ? `<span class="hint">🔒 ${L("Definido en el archivo .env del servidor")}</span>` : "");
+  const preset = Object.keys(SMTP_PRESETS).find((k) => SMTP_PRESETS[k].host === s.smtp_host) || (s.smtp_host ? "other" : "");
+  const anyLocked = s.locked.some((k) => k.startsWith("smtp_"));
+  box.innerHTML = `
+    <div class="row between"><h2 style="margin:0">${L("Servidor")} <span class="pill">${L("Avanzado")}</span></h2>
+      <span class="pill ${s.smtp_enabled ? "ok" : ""}">${s.smtp_enabled ? L("Correo listo") : L("Correo sin configurar")}</span></div>
+    <p class="hint">${L("Ajustes de toda la instalación, para todos los espacios. Solo tú los ves porque administras el servidor.")}</p>
+    <form id="server-form" autocomplete="off">
+      <h3>${L("Correo de salida")}</h3>
+      <p class="hint" style="margin-top:-6px">${L("Con él se envían los avisos por correo y los enlaces para recuperar la contraseña.")}</p>
+      <div class="form">
+        <label class="full">${L("Proveedor")}<select id="smtp-preset" ${anyLocked ? "disabled" : ""}>
+          <option value="">${L("Elige tu proveedor…")}</option>
+          ${Object.entries(SMTP_PRESETS).map(([k, p]) => `<option value="${k}" ${k === preset ? "selected" : ""}>${p.label}</option>`).join("")}
+          <option value="other" ${preset === "other" ? "selected" : ""}>${L("Otro (lo escribo yo)")}</option></select></label>
+        <div class="full hint" id="preset-help"></div>
+        <label>${L("Servidor SMTP")}<input name="smtp_host" value="${esc(s.smtp_host)}" placeholder="smtp.ejemplo.com" ${dis("smtp_host")}>${lockHint("smtp_host")}</label>
+        <label>${L("Puerto")}<input name="smtp_port" type="number" min="1" max="65535" value="${s.smtp_port}" ${dis("smtp_port")}>${lockHint("smtp_port")}</label>
+        <label>${L("Seguridad")}<select name="smtp_security" ${dis("smtp_security")}>
+          ${[["starttls", "STARTTLS (587)"], ["ssl", "SSL/TLS (465)"], ["none", L("Ninguna")]].map(([v, t]) => `<option value="${v}" ${v === s.smtp_security ? "selected" : ""}>${t}</option>`).join("")}
+        </select>${lockHint("smtp_security")}</label>
+        <label>${L("Usuario")}<input name="smtp_user" value="${esc(s.smtp_user)}" placeholder="${L("tu@correo.com")}" autocomplete="off" ${dis("smtp_user")}>${lockHint("smtp_user")}</label>
+        <label>${L("Contraseña")}<span class="pw"><input name="smtp_password" type="password" autocomplete="new-password" placeholder="${s.has_password ? "••••••••" : ""}" ${dis("smtp_password")}>
+          <button type="button" class="pw-toggle" aria-pressed="false">${L("Mostrar")}</button></span>
+          ${s.has_password && !locked("smtp_password") ? `<span class="hint">${L("Guardada. Déjala vacía para conservarla.")}</span>` : ""}${lockHint("smtp_password")}</label>
+        <label>${L("Remitente")} <span class="hint">${L("(opcional)")}</span><input name="smtp_from" value="${esc(s.smtp_from)}" placeholder="BienAbasto <${esc(s.smtp_user || L("tu@correo.com"))}>" ${dis("smtp_from")}>
+          <span class="hint">${L("Si lo dejas vacío se usa el usuario.")}</span>${lockHint("smtp_from")}</label>
+      </div>
+      <div class="row" style="justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+        ${s.has_password && !locked("smtp_password") ? `<button type="button" class="btn sm danger" id="smtp-clear">${L("Borrar contraseña")}</button><span class="grow"></span>` : ""}
+        <button type="button" class="btn" id="smtp-test">${L("Enviar correo de prueba")}</button>
+      </div>
+      <h3>${L("Acceso")}</h3>
+      <div class="form">
+        <label class="full">${L("Dirección pública")}
+          <span class="inline-field"><input name="app_url" value="${esc(s.app_url)}" placeholder="https://bienabasto.midominio.com" style="margin:0" ${dis("app_url")}>
+          ${locked("app_url") ? "" : `<button type="button" class="btn" id="use-origin">${L("Usar esta")}</button>`}</span>
+          <span class="hint">${L("La dirección con la que se abre la app (túnel o dominio). Se usa en los enlaces de los correos.")}</span>${lockHint("app_url")}</label>
+        <label class="row full" style="color:var(--text)"><input type="checkbox" name="allow_signup" ${s.allow_signup ? "checked" : ""} ${dis("allow_signup")}>
+          <span>${L("Permitir crear espacios nuevos")}<span class="hint" style="display:block">${L("Desactívalo cuando ya estén todos; los demás pueden unirse con un código de invitación.")}</span></span></label>
+      </div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn primary">${L("Guardar ajustes del servidor")}</button></div>
+    </form>`;
+  const f = $("#server-form", box);
+  const showHelp = () => {
+    const p = SMTP_PRESETS[$("#smtp-preset", box).value];
+    $("#preset-help", box).innerHTML = p ? `ℹ️ ${L(p.help)}${p.link ? ` <a href="${p.link}" target="_blank" rel="noopener">${L("Abrir")} ↗</a>` : ""}` : "";
+  };
+  showHelp();
+  $("#smtp-preset", box).onchange = () => {
+    const p = SMTP_PRESETS[$("#smtp-preset", box).value];
+    if (p) { f.smtp_host.value = p.host; f.smtp_port.value = p.port; f.smtp_security.value = p.security; f.smtp_user.focus(); }
+    showHelp();
+  };
+  $(".pw-toggle", box).onclick = (e) => {
+    const i = f.smtp_password, show = i.type === "password";
+    i.type = show ? "text" : "password"; e.target.textContent = show ? L("Ocultar") : L("Mostrar");
+  };
+  if ($("#use-origin", box)) $("#use-origin", box).onclick = () => { f.app_url.value = location.origin; };
+  const body = () => {
+    const out = {};
+    for (const k of ["smtp_host", "smtp_security", "smtp_user", "smtp_from", "app_url"]) if (!locked(k)) out[k] = f[k].value.trim();
+    if (!locked("smtp_port")) out.smtp_port = +f.smtp_port.value || 587;
+    if (!locked("smtp_password") && f.smtp_password.value) out.smtp_password = f.smtp_password.value;
+    if (!locked("allow_signup")) out.allow_signup = f.allow_signup.checked;
+    return out;
+  };
+  const refresh = async () => { S.cfg = await api("/config"); renderServerSettings(box, onChange); onChange?.(); };
+  f.onsubmit = run(async (ev) => {
+    ev.preventDefault();
+    await api("/admin/server", { method: "PUT", body: body() });
+    toast(L("Ajustes del servidor guardados")); await refresh();
+  });
+  $("#smtp-test", box).onclick = run(async (e) => {
+    e.target.disabled = true; e.target.textContent = L("Enviando…");
+    try {
+      const r = await api("/admin/server/test-email", { method: "POST", body: body() });
+      toast(L("Correo de prueba enviado a {email}. Si llegó, guarda los ajustes.", { email: r.sent_to }));
+    } finally { e.target.disabled = false; e.target.textContent = L("Enviar correo de prueba"); }
+  });
+  if ($("#smtp-clear", box)) $("#smtp-clear", box).onclick = run(async () => {
+    if (!confirm(L("¿Borrar la contraseña del correo? Dejarán de enviarse correos hasta que pongas otra."))) return;
+    await api("/admin/server", { method: "PUT", body: { clear_password: true } });
+    toast(L("Contraseña borrada")); await refresh();
+  });
+}
+
 async function renderMyNotifications(box) {
   const sub = await pushSubscription().catch(() => null);
   S.pushOn = !!sub;
@@ -993,7 +1161,7 @@ async function renderMyNotifications(box) {
   if ($("#notif-test", box)) $("#notif-test", box).onclick = run(async () => {
     const r = await api("/me/test-notification", { method: "POST" });
     const parts = [];
-    if (r.push_devices) parts.push(L("push a {a}/{b} dispositivo(s)", { a: r.push_sent, b: r.push_devices }));
+    if (r.push_devices) parts.push(L(r.push_devices === 1 ? "push a {a} de 1 dispositivo" : "push a {a} de {b} dispositivos", { a: r.push_sent, b: r.push_devices }));
     if (r.emailed) parts.push(L("correo"));
     toast(parts.length ? L("Prueba enviada: {what}", { what: parts.join(L(" y ")) }) : L("No hay canales activos para probar"));
   });
@@ -1005,16 +1173,101 @@ function fmtDate(s) {
   return d.toLocaleString(LANG, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+// ---------- Manual de uso (frontend/manual/<idioma>.md) ----------
+const slug = (t) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/** Markdown mínimo para el manual: títulos, párrafos, listas, tablas, citas, código y enlaces. */
+function md(src) {
+  const inline = (t) => esc(t)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\*([^*]+)\*/g, "<i>$1</i>")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, txt, href) => href.startsWith("#")
+      ? `<a href="#/ayuda" data-sec="${href.slice(1)}">${txt}</a>`
+      : `<a href="${href}" target="_blank" rel="noopener">${txt}</a>`);
+  const lines = src.replace(/\r/g, "").split("\n");
+  let html = "", i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    if (l.startsWith("```")) {
+      const buf = []; i++;
+      while (i < lines.length && !lines[i].startsWith("```")) buf.push(lines[i++]);
+      i++; html += `<pre>${esc(buf.join("\n"))}</pre>`; continue;
+    }
+    const h = l.match(/^(#{1,3}) (.+)/);
+    if (h) { html += `<h${h[1].length} id="${slug(h[2])}">${inline(h[2])}</h${h[1].length}>`; i++; continue; }
+    if (l.startsWith("|")) {
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]);
+      const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      html += `<div class="table-wrap"><table><thead><tr>${cells(rows[0]).map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${
+        rows.slice(2).map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      continue;
+    }
+    if (l.startsWith(">")) {
+      const buf = [];
+      while (i < lines.length && lines[i].startsWith(">")) buf.push(lines[i++].replace(/^>\s?/, ""));
+      html += `<blockquote>${inline(buf.join(" "))}</blockquote>`; continue;
+    }
+    const list = l.match(/^(\d+\.|-) /);
+    if (list) {
+      const ordered = list[1] !== "-", items = [];
+      while (i < lines.length && (/^(\d+\.|-) /.test(lines[i]) || /^ {2,}\S/.test(lines[i]))) {
+        if (/^ {2,}\S/.test(lines[i])) items[items.length - 1] += " " + lines[i].trim();
+        else items.push(lines[i].replace(/^(\d+\.|-) /, ""));
+        i++;
+      }
+      html += `<${ordered ? "ol" : "ul"}>${items.map((t) => `<li>${inline(t)}</li>`).join("")}</${ordered ? "ol" : "ul"}>`;
+      continue;
+    }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^(#|\||>|```|\d+\. |- )/.test(lines[i])) buf.push(lines[i++]);
+    html += `<p>${inline(buf.join(" "))}</p>`;
+  }
+  return html;
+}
+
+async function renderManual(el) {
+  el.innerHTML = `<p class="hint">${L("Cargando…")}</p>`;
+  const res = await fetch(`/static/manual/${LANG}.md`, { cache: "no-cache" }).catch(() => null);
+  if (!res?.ok) { el.innerHTML = `<div class="card empty"><b>${L("No se pudo cargar el manual")}</b>${L("Revisa tu conexión e inténtalo de nuevo.")}</div>`; return; }
+  const body = md(await res.text());
+  const tmp = document.createElement("div"); tmp.innerHTML = body;
+  const toc = [...tmp.querySelectorAll("h2")].map((h) => `<a href="#/ayuda" data-sec="${h.id}">${h.textContent}</a>`).join("");
+  el.innerHTML = `<div class="manual-wrap"><nav class="manual-toc" aria-label="${L("Contenido")}"><b>${L("Contenido")}</b>${toc}</nav><article class="manual">${body}</article></div>`;
+  el.onclick = (e) => {
+    const a = e.target.closest("[data-sec]"); if (!a) return;
+    e.preventDefault();
+    document.getElementById(a.dataset.sec)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const sec = params().get("s");
+  if (sec) document.getElementById(sec)?.scrollIntoView({ block: "start" });
+}
+
+async function viewHelp(el) { await renderManual(el); }
+
+function renderPublicHelp() {
+  document.title = `${L("Manual de uso")} · BienAbasto`;
+  $("#app").innerHTML = `
+  <div class="help-public">
+    <header class="row between"><a href="#/" class="auth-logo-m" style="display:flex;margin:0;color:inherit;text-decoration:none"><img src="/static/icon.svg" alt=""> BienAbasto</a>
+      <div class="row">${langSwitch()}<a class="btn sm" href="#/">${L("Entrar")}</a></div></header>
+    <main id="help-view"></main>
+  </div>`;
+  renderManual($("#help-view")).catch((e) => toast(e.message, true));
+}
+
 // ---------- Arranque ----------
 function renderReset(token) {
   $("#app").innerHTML = `
-  <div class="auth">
-    <div class="brand" style="justify-content:center;font-size:20px;margin-bottom:12px"><img src="/static/icon.svg" alt=""> ${L("BienAbasto")}</div>
-    <div class="card"><h3 style="margin-top:0">${L("Elige una contraseña nueva")}</h3>
+  <div class="auth" style="padding-top:10vh">
+    <div class="auth-logo-m" style="display:flex"><img src="/static/icon.svg" alt=""> BienAbasto</div>
+    <div><h2 class="auth-title">${L("Elige una contraseña nueva")}</h2>
       <form class="stack" id="reset-form">
-        <label>${L("Contraseña nueva")}<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
-        <label>${L("Repítela")}<input name="password2" type="password" required minlength="8" autocomplete="new-password"></label>
-        <button class="btn primary">${L("Guardar y entrar")}</button>
+        <label class="field">${L("Contraseña nueva")}<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label class="field">${L("Repítela")}<input name="password2" type="password" required minlength="8" autocomplete="new-password"></label>
+        <button class="btn primary lg">${L("Guardar y entrar")}</button>
         <a href="#/" class="hint" style="text-align:center">${L("Volver a iniciar sesión")}</a>
       </form></div></div>`;
   $("#reset-form").onsubmit = run(async (ev) => {
@@ -1036,7 +1289,7 @@ async function boot() {
   if ("serviceWorker" in navigator && window.isSecureContext) {
     navigator.serviceWorker.register("/sw.js").catch(() => { /* sin SW: la app funciona igual */ });
   }
-  if (!S.token) return renderAuth();
+  if (!S.token) return location.hash.startsWith("#/ayuda") ? renderPublicHelp() : renderAuth();
   try {
     if (!S.me) S.me = await api("/me");
     // Sincroniza el idioma: el elegido en este navegador manda; si nunca se eligió, se usa el de la cuenta

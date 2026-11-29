@@ -17,6 +17,9 @@ customizes its terminology, catalogs and parameters.
 *Settings → My account*). Their emails and notifications arrive in that language too. The desktop apps follow
 the system language.
 
+> 📖 **How do I use it?** Read the [user manual](frontend/manual/en.md). It's also inside the app, under
+> **Help** (side menu), in *Settings* and on the sign-in screen.
+
 ## Features
 
 | Need | How it's solved |
@@ -121,10 +124,12 @@ Demo data: `python backend/scripts/seed_demo.py http://localhost:8000`.
 
 ## Before exposing it to the internet
 
-- [ ] Create your workspace, then set `ALLOW_SIGNUP=false` (others join with your invite code).
+- [ ] Create your workspace, then turn off "Allow creating new workspaces" in *Settings → Server* (or set
+      `ALLOW_SIGNUP=false`). Others join with your invite code.
 - [ ] Change `POSTGRES_PASSWORD`.
 - [ ] With your own domain: `APP_BIND=127.0.0.1` so traffic only goes through Caddy.
-- [ ] Set `APP_URL` so emails contain the right links, and `TZ` so "today" matches your time zone.
+- [ ] Set the public address (*Settings → Server* or `APP_URL`) so emails contain the right links, and `TZ` so
+      "today" matches your time zone.
 - [ ] Back up the `db_data` volume (or `app_data` with SQLite).
 
 Built in: HTTPS (Caddy or tunnel), login rate limiting per IP and per account, PBKDF2 passwords (min. 8
@@ -132,7 +137,12 @@ characters), hashed session tokens with inactivity expiry, revocable device sess
 HSTS, X-Frame-Options, nosniff), per-workspace data isolation, and a non-root, read-only container image with
 provenance attestation and SBOM.
 
-All environment variables are documented in [`.env.example`](.env.example).
+All environment variables are documented in [`.env.example`](.env.example). Email, the public address and
+workspace sign-up can also be set in the app under *Settings → Server*, which only the server administrator
+(the installation's first user) can see. A variable set in the environment wins and shows as locked in the app.
+
+**Email:** in *Settings → Server* pick your provider (Gmail, iCloud, Yahoo, Zoho, Brevo or other), enter the
+username and an app password, and send a test email before saving.
 
 ## Administration
 
@@ -142,6 +152,12 @@ docker compose exec app python -m app.cli reset-password user@example.com
 
 ```bash
 docker compose exec app python -m app.cli users
+```
+
+Give server administration to someone else:
+
+```bash
+docker compose exec app python -m app.cli make-admin user@example.com
 ```
 
 ## License

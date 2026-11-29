@@ -68,11 +68,11 @@ def current(authorization: str = Header(default=""), db: DB = Depends(get_db)) -
         db.commit()
         s = None
     if not s:
-        raise HTTPException(401, "No autenticado")
+        raise HTTPException(401, "Inicia sesión para continuar")
     user = db.get(User, s.user_id)
     ws = db.get(Workspace, user.workspace_id) if user else None
     if not user or not ws:
-        raise HTTPException(401, "No autenticado")
+        raise HTTPException(401, "Inicia sesión para continuar")
     if not s.last_seen or now() - utc(s.last_seen) > TOUCH_EVERY:
         s.last_seen = now()
         db.add(s)
@@ -80,7 +80,13 @@ def current(authorization: str = Header(default=""), db: DB = Depends(get_db)) -
     return Ctx(user, ws, th)
 
 
+def server_admin(ctx: Ctx = Depends(current)) -> Ctx:
+    if not ctx.user.is_admin:
+        raise HTTPException(403, "Solo quien administra el servidor puede hacer esto")
+    return ctx
+
+
 def owner(ctx: Ctx = Depends(current)) -> Ctx:
     if ctx.user.role != "owner":
-        raise HTTPException(403, "Sólo el administrador puede hacer esto")
+        raise HTTPException(403, "Solo quien administra el espacio puede hacer esto")
     return ctx

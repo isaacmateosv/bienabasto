@@ -14,8 +14,8 @@ _current: ContextVar[str] = ContextVar("lang", default=DEFAULT_LANG)
 
 EN = {
     # --- Autenticación y cuenta ---
-    "No autenticado": "Not authenticated",
-    "Sólo el administrador puede hacer esto": "Only the administrator can do this",
+    "Inicia sesión para continuar": "Sign in to continue",
+    "Solo quien administra el espacio puede hacer esto": "Only the workspace admin can do this",
     "Demasiados intentos. Intenta de nuevo en {n} min.": "Too many attempts. Try again in {n} min.",
     "Correo inválido": "Invalid email",
     "Escribe tu nombre": "Enter your name",
@@ -24,14 +24,14 @@ EN = {
         "New workspace sign-up is closed. Ask for an invite code.",
     "Ese correo ya está registrado": "That email is already registered",
     "Código de invitación inválido": "Invalid invite code",
-    "Perfil desconocido": "Unknown template",
-    "Correo o contraseña incorrectos": "Wrong email or password",
+    "Plantilla desconocida": "Unknown template",
+    "Correo o contraseña incorrectos": "Incorrect email or password",
     "Este servidor no tiene correo configurado. Pide al administrador que restablezca tu contraseña.":
         "This server has no email configured. Ask the administrator to reset your password.",
     "El enlace no es válido o ya caducó. Pide otro.": "The link is invalid or has expired. Request a new one.",
     "Sesión no encontrada": "Session not found",
     "La contraseña actual no es correcta": "The current password is incorrect",
-    "Push no disponible en este servidor": "Push notifications are not available on this server",
+    "Las notificaciones push no están disponibles en este servidor": "Push notifications are not available on this server",
     "Suscripción inválida": "Invalid subscription",
     "No se pudo enviar el correo: {e}": "The email could not be sent: {e}",
     "Recupera tu contraseña": "Reset your password",
@@ -40,6 +40,22 @@ EN = {
     "Si no lo pediste, ignora este correo.": "If you didn't request it, ignore this email.",
     "El enlace vale {m} minutos.": "The link is valid for {m} minutes.",
     "Elegir contraseña nueva": "Choose a new password",
+    # --- Servidor ---
+    "Solo quien administra el servidor puede hacer esto": "Only the server administrator can do this",
+    "El servidor de correo no es válido": "The mail server isn't valid",
+    "El puerto debe estar entre 1 y 65535": "The port must be between 1 and 65535",
+    "Seguridad inválida": "Invalid security option",
+    "El remitente debe incluir un correo": "The sender must include an email address",
+    "La dirección pública debe empezar con http:// o https://": "The public address must start with http:// or https://",
+    "Escribe el servidor de correo y el remitente": "Enter the mail server and the sender",
+    "Si te llegó este correo, BienAbasto ya puede enviar avisos y enlaces para recuperar contraseñas.":
+        "If you got this email, BienAbasto can now send alerts and password reset links.",
+    "el usuario o la contraseña no son correctos (en Gmail usa una contraseña de aplicación)":
+        "the username or password is wrong (with Gmail, use an app password)",
+    "no se encontró el servidor de correo; revisa el nombre": "the mail server wasn't found; check its name",
+    "el servidor no respondió; revisa el puerto y la seguridad": "the server didn't respond; check the port and security",
+    "el servidor rechazó el remitente; usa la misma dirección de la cuenta":
+        "the server rejected the sender; use the same address as the account",
     # --- Espacio ---
     "El webhook debe ser una URL http(s)": "The webhook must be an http(s) URL",
     "Los días no pueden ser negativos": "Days cannot be negative",
@@ -52,7 +68,7 @@ EN = {
     "No encontrado": "Not found",
     "El nombre es obligatorio": "The name is required",
     "Cantidades inválidas": "Invalid quantities",
-    "Categoría/ubicación inválida": "Invalid category/location",
+    "Categoría o ubicación inválida": "Invalid category or location",
     "El código ya pertenece a «{name}»": "That code already belongs to “{name}”",
     "Sin coincidencias": "No matches",
     "Movimiento inválido": "Invalid movement",
@@ -71,7 +87,7 @@ EN = {
     # --- Lista de compras ---
     "Indica un artículo o una descripción": "Choose an item or enter a description",
     "Cantidad inválida": "Invalid quantity",
-    "Marca al menos un artículo como comprado": "Check at least one item as bought",
+    "Marca al menos un artículo como comprado": "Check off at least one item first",
     "El servidor no tiene correo configurado": "The server has no email configured",
     "La lista está vacía": "The list is empty",
     "Estimado": "Estimated",
@@ -79,7 +95,8 @@ EN = {
     # --- Estados y avisos ---
     "Agotado": "Out of stock",
     "Bajo el mínimo ({q} {u})": "Below minimum ({q} {u})",
-    "Se agota en ~{n} día(s) según tu consumo": "Runs out in ~{n} day(s) at your usage rate",
+    "Se agota en ~1 día según tu consumo": "Runs out in ~1 day at your usage rate",
+    "Se agota en ~{n} días según tu consumo": "Runs out in ~{n} days at your usage rate",
     " (sin contar {q} {u} vencido)": " (not counting {q} {u} expired)",
     "{name}: {q} {u} vencido. Revisa y desecha si corresponde": "{name}: {q} {u} expired. Check it and discard if needed",
     "{name}: {q} {u} vence {when} ({date})": "{name}: {q} {u} expires {when} ({date})",
