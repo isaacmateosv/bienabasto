@@ -21,14 +21,14 @@ jobs:
       run:
         working-directory: desktop/macos
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Versión
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0-dev"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
       - name: Compila y empaqueta
         run: ./scripts/build-app.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: |
@@ -47,8 +47,8 @@ jobs:
         working-directory: desktop/windows
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "8.0.x"
       - name: Versión
@@ -69,7 +69,7 @@ jobs:
           }
           iscc /DAppVersion=$env:VERSION /DArch=${{ matrix.arch }} installer.iss
           Copy-Item publish/${{ matrix.arch }}/BienAbasto.exe dist/BienAbasto-Windows-${{ matrix.arch }}-portable.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-${{ matrix.arch }}
           path: desktop/windows/dist/*
@@ -83,7 +83,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
