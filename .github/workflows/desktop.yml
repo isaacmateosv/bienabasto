@@ -21,14 +21,14 @@ jobs:
       run:
         working-directory: desktop/macos
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Versión
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0-dev"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
       - name: Compila y empaqueta
         run: ./scripts/build-app.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: |
@@ -47,8 +47,8 @@ jobs:
         working-directory: desktop/windows
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "8.0.x"
       - name: Versión
@@ -69,7 +69,7 @@ jobs:
           }
           iscc /DAppVersion=$env:VERSION /DArch=${{ matrix.arch }} installer.iss
           Copy-Item publish/${{ matrix.arch }}/BienAbasto.exe dist/BienAbasto-Windows-${{ matrix.arch }}-portable.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-${{ matrix.arch }}
           path: desktop/windows/dist/*
@@ -86,8 +86,8 @@ jobs:
           - {runner: macos-15-intel, platform: macOS-x64}
           - {runner: windows-latest, platform: Windows-x64}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Empaqueta el servidor local y la interfaz
@@ -112,7 +112,7 @@ jobs:
           $proc = Start-Process -FilePath "dist\BienAbasto Local\BienAbasto Local.exe" -ArgumentList "--self-test" -Wait -PassThru
           if ($proc.ExitCode -ne 0) { Get-Content local-test-error.log; throw "Falló la prueba de BienAbasto Local" }
           Compress-Archive -Path "dist\BienAbasto Local" -DestinationPath "BienAbasto-Local-${{ matrix.platform }}.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: local-${{ matrix.platform }}
           path: BienAbasto-Local-*.zip
@@ -126,8 +126,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
