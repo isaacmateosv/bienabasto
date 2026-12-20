@@ -39,3 +39,13 @@ def test_update_agent_pins_release_backs_up_and_recovers(monkeypatch, tmp_path, 
         assert state["phase"] == "rolled_back"
     else:
         assert state["phase"] == "updated"
+
+
+def test_newer_unreviewed_version_requires_fresh_confirmation(monkeypatch, tmp_path):
+    agent = update_agent.Updater(update_agent.PROJECT / "docker-compose.yml", tmp_path)
+    agent.state.parent.mkdir()
+    monkeypatch.setattr(agent, "installed", lambda: ("sha256:old", "0.1.9"))
+    monkeypatch.setattr(update_agent, "latest_release", lambda: "0.1.11")
+    monkeypatch.setattr(agent, "compose", lambda *a, **k: pytest.fail("unexpected installation"))
+    agent.run(apply=True, reviewed="0.1.10")
+    assert json.loads(agent.state.read_text()) == {"phase": "ready", "latest": "0.1.11", "available": True}

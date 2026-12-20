@@ -13,6 +13,26 @@ DEFAULT_LANG = "es"
 _current: ContextVar[str] = ContextVar("lang", default=DEFAULT_LANG)
 
 EN = {
+    "La clave no corresponde a esta copia o el archivo está dañado":
+        "The recovery key does not match this backup or the file is damaged",
+    "No se pudo guardar el respaldo. Revisa el espacio disponible y los permisos de la carpeta":
+        "Could not save the backup. Check the available disk space and folder permissions",
+    "Respaldos automáticos desactivados": "Automatic backups are off",
+    "No puedes cambiar el acceso de quien administra el espacio o el servidor":
+        "You cannot change access for a workspace or server administrator",
+    "Revisa el código de activación de la instalación": "Check the activation code for this installation",
+    "Busca actualizaciones antes de instalar": "Check for updates before installing",
+    "No hay suficiente cantidad disponible. Revisa los lotes y las fechas de caducidad":
+        "Not enough usable stock. Check the lots and expiration dates",
+    "No hay suficiente cantidad disponible. Revisa las existencias": "Not enough stock. Check the available quantity",
+    "Las existencias cambiaron. Actualiza la página y revisa la cantidad antes de guardar":
+        "Stock changed. Refresh the page and check the quantity before saving",
+    "{name}: {reason}. Tandas sugeridas: {n}": "{name}: {reason}. Suggested batches: {n}",
+    "Zona horaria inválida": "Invalid time zone",
+    "El archivo debe incluir la columna name": "The file must include a name column",
+    "Cantidad inválida en la fila {n}": "Invalid quantity on row {n}",
+    "Fila inválida: {n}": "Invalid row: {n}",
+    "Desactiva el control de caducidad desde la ficha del artículo": "Turn off expiration tracking in the item details",
     # --- Autenticación y cuenta ---
     "Inicia sesión para continuar": "Sign in to continue",
     "Solo quien administra el espacio puede hacer esto": "Only the workspace admin can do this",

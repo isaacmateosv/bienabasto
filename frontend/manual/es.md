@@ -1,12 +1,19 @@
 # Manual de uso
 
 BienAbasto lleva la cuenta de lo que tienes, arma la lista de compras por ti y te avisa a tiempo.
-Funciona igual para una casa, un restaurante, una tienda o una oficina.
+Puedes adaptarlo a una repostería, una casa, un restaurante, una tienda o una oficina.
 
 > **En 3 pasos:** agrega lo que tienes con su **mínimo** → réstalo cuando lo uses (botón **−**) →
 > compra lo que aparezca en la **lista de compras**.
 
 ## Primeros pasos
+
+### Si usas BienAbasto Local
+
+Descomprime el archivo completo y abre **BienAbasto Local**. Puedes minimizar la ventana.
+Tu inventario se guarda en esta computadora. Para actualizar, cierra la app y abre la nueva versión
+con el mismo usuario de tu computadora. Si te dieron un enlace y un código, entra por el enlace y
+elige **Unirme**.
 
 ### Crear tu espacio
 
@@ -20,7 +27,9 @@ Un **espacio** es un inventario compartido: tu casa, tu negocio o tu oficina.
 La plantilla precarga la terminología, los catálogos y los ajustes iniciales del giro. En
 **Repostería / Pastelería** encontrarás categorías como harinas, chocolate y empaques,
 ubicaciones como despensa y refrigeradora, y campos para marca, alérgenos y conservación.
-Puedes cambiar todo después.
+Puedes cambiar todo después. En *Ajustes* revisa la zona horaria del negocio. En Ecuador
+continental elige **America/Guayaquil** y en Galápagos, **Pacific/Galapagos**.
+Si ves **Código de activación**, solicítalo a quien instaló el servidor. Solo se usa en la primera instalación.
 
 ### Unirte a un espacio que ya existe
 
@@ -62,7 +71,12 @@ También hay categoría, ubicación, unidad, proveedor, costo unitario, notas y 
 el nivel ideal, las entradas, las salidas y las compras. Por ejemplo, registra huevos en **pz**
 (12 por docena) y harina en **g** (750 de existencia, 300 de mínimo, 1 000 de ideal y 500 por bolsa).
 Si registras la harina en **kg**, escribe **0,75**, **0,3**, **1** y **0,5**, respectivamente.
-El costo también va por la unidad elegida. Cambiar de g a kg solo cambia la etiqueta.
+Cambiar de g a kg solo cambia la etiqueta.
+
+**Costo por paquete.** Si una bolsa de 1000 g cuesta $0,90, escribe 1000 en **Se compra en
+múltiplos de** y 0,90 en **Costo por paquete**. La app calcula $0,0009 por gramo. Si completas
+los costos de todos los ingredientes, la receta muestra el costo de ingredientes por tanda y por
+unidad producida. Calcula aparte la mano de obra y otros gastos.
 
 ### El día a día
 
@@ -106,6 +120,20 @@ También puedes escribir el código a mano o usar un lector USB o Bluetooth en e
    y recalcula la lista de compras. Las cantidades vencidas quedan fuera del cálculo.
 
 Si el producto controla caducidad, puedes indicar la fecha y el lote al confirmar.
+En el celular puedes abrir Producción desde **Tandas**.
+
+### Registrar una venta
+
+En el inventario, toca **Registrar venta** junto al producto con receta. Escribe cuánto
+vendiste y confirma. También puedes escanear su código y elegir **Registrar venta**.
+La venta descuenta solo el producto terminado. Revisa la salida en **Historial**, disponible
+también en **Ajustes**. Esta función registra cantidades. El cobro y la facturación se hacen aparte.
+
+Por ejemplo, empiezas con 2 donas y 1000 g de harina. Si cada tanda da 6 donas y usa 250 g,
+tres tandas dejan 20 donas y 250 g de harina. Al vender 4 quedan **16 donas y 250 g de harina**.
+
+Al llegar al mínimo, un producto con receta sugiere cuántas tandas preparar. Si prefieres
+comprarlo, agrégalo manualmente a la lista. Los ingredientes se reponen según su propio mínimo.
 
 ## Lista de compras
 
@@ -131,10 +159,10 @@ espacio) y **Recalcular** (descarta tus cambios y vuelve a la sugerencia).
 Activa **Controlar caducidad** en los artículos que vencen (lácteos, carnes, medicinas…). Cada
 compra o entrada se guarda como un **lote** con su fecha.
 
-- Se usa primero lo que **vence antes** (al restar con **−** se descuenta de ese lote).
-- Lo **vencido no cuenta** como existencia: si todo lo que tienes venció, el artículo aparece como
-  agotado y entra a la lista.
-- El **Panel** muestra los lotes vencidos o por vencer. Puedes usar 1 o **Desechar** el lote.
+- Se usa primero el lote vigente que **vence antes**. El panel permite elegir una cantidad del lote.
+- Lo vencido queda fuera del saldo disponible y de su valoración. El conteo físico incluye
+  los lotes vencidos hasta que los retires con **Desechar**.
+- Si pides retirar más de lo disponible, la app avisa y conserva el saldo.
 - Desechar se registra como **merma**: no cuenta como consumo, así no infla el pronóstico.
 
 Cuántos días antes avisar se ajusta en *Ajustes → General → Avisar caducidad con*.
@@ -176,8 +204,8 @@ Quien administra el espacio puede cambiar:
   unidades, categorías, ubicaciones y campos que falten. Los datos compartidos se crean en el
   idioma del espacio y se pueden editar.
 - **Categorías y ubicaciones:** agregar, renombrar o quitar.
-- **Miembros:** el código de invitación y el botón para generar otro (el anterior deja de
-  funcionar).
+- En **Miembros**, **Suspender acceso** cierra las sesiones de esa persona, detiene sus avisos
+  y renueva el código de invitación. Sus movimientos se conservan. Puedes reactivar el acceso.
 - **Importar / exportar CSV:** para pasar tu inventario desde o hacia una hoja de cálculo.
 
 ### Campos propios
@@ -229,25 +257,22 @@ La primera persona que se registra en la instalación **administra el servidor**
 Si algún ajuste está definido en el archivo `.env` del servidor, manda sobre la app y aparece
 bloqueado con 🔒.
 
-### Copias de seguridad y mudanza
+### Respaldos automáticos y cambio de equipo
 
-En *Ajustes → Servidor → Copias de seguridad y migración*:
+En **Ajustes → Servidor → Respaldos automáticos** puedes revisar la fecha de la última copia.
+BienAbasto Local y el servidor con Docker hacen una copia cifrada cada 24 horas con la app encendida.
+Si estaba apagada, se pone al día al volver a abrirla. Conserva 14 copias diarias, 5 manuales y
+3 previas a restauraciones. Todas incluyen los datos de todos los espacios.
 
-- **Descargar copia:** baja un archivo con **todos** los datos del servidor (espacios, cuentas,
-  artículos, historial, lotes, compras y ajustes). Guárdalo como respaldo.
-- **Restaurar desde un archivo:** reemplaza todos los datos de este servidor por los de una copia.
-  Pide escribir REEMPLAZAR para confirmar, porque no se puede deshacer.
+1. Usa **Crear respaldo ahora** antes de cambiar de equipo. Selecciona la copia y pulsa **Descargar copia cifrada**.
+2. Pulsa **Guardar clave de recuperación**. Guarda el archivo de clave por separado. Si se daña la computadora,
+   necesitas tanto la copia .bab como la clave .txt en otro lugar.
+3. En el servidor nuevo, elige **Restaurar una copia** antes de crear una cuenta. Selecciona el archivo .bab
+   y carga la clave .txt. En el equipo original puedes dejar el campo de clave vacío.
+4. Entra con tu cuenta habitual y revisa tus productos y recetas. Las sesiones anteriores se cierran.
 
-**Para mudarte a otro servidor** (por ejemplo, de la versión sin Docker a Docker, o a un servidor en
-internet):
-
-1. En el servidor de siempre, pulsa **Descargar copia**.
-2. Abre el servidor nuevo. Como está vacío, su primera pantalla muestra
-   **¿Vienes de otra instalación?** → **Restaurar una copia…**
-3. Elige el archivo y entra con tu correo y contraseña de siempre.
-
-También acepta directamente el archivo de base de datos de una instalación anterior (`.db`). En la
-versión sin Docker está en `backend/data/bienabasto.db`.
+**Restaurar desde un archivo** reemplaza todos los espacios del servidor actual. Para confirmar, escribe
+REEMPLAZAR. También puedes restaurar una copia anterior .json o .db. La exportación JSON no está cifrada.
 
 ## Problemas frecuentes
 

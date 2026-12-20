@@ -71,7 +71,7 @@ def current(authorization: str = Header(default=""), db: DB = Depends(get_db)) -
         raise HTTPException(401, "Inicia sesión para continuar")
     user = db.get(User, s.user_id)
     ws = db.get(Workspace, user.workspace_id) if user else None
-    if not user or not ws:
+    if not user or not user.active or not ws:
         raise HTTPException(401, "Inicia sesión para continuar")
     if not s.last_seen or now() - utc(s.last_seen) > TOUCH_EVERY:
         s.last_seen = now()

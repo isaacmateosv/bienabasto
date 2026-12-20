@@ -1,12 +1,18 @@
 # User manual
 
 BienAbasto keeps track of what you have, builds your shopping list for you and warns you in time.
-It works the same for a home, a restaurant, a store or an office.
+You can tailor it to a bakery, home, restaurant, store or office.
 
 > **In 3 steps:** add what you have with its **minimum** → subtract it when you use it (the **−**
 > button) → buy whatever shows up on the **shopping list**.
 
 ## Getting started
+
+### Using BienAbasto Local
+
+Extract the entire archive and open **BienAbasto Local**. You can minimize the window.
+Your inventory is stored on this computer. To update, quit the app and open the new version
+using the same OS account. If you received a link and an invite code, open the link and select **Join**.
 
 ### Create your workspace
 
@@ -20,6 +26,8 @@ A **workspace** is a shared inventory: your home, your business or your office.
 The template preloads terminology, catalogs and initial settings. **Baking / Pastry** includes
 categories for flour, chocolate and packaging, storage areas such as a pantry and refrigerator,
 and fields for brand, allergens and storage conditions. You can change everything later.
+Check the business time zone in **Settings**. If you see **Activation code**, ask the person
+who installed the server for the code. It is only used during initial setup.
 
 ### Join an existing workspace
 
@@ -59,7 +67,12 @@ There's also category, location, unit, supplier, unit cost, notes and your works
 **By count or by weight.** Pick one unit per item for stock, minimum, target, stock movements
 and shopping. For example, track eggs in **pcs** (12 per dozen) and flour in **g** (750 in stock,
 300 minimum, 1,000 target and 500 per bag). To track the flour in **kg**, enter **0.75**, **0.3**,
-**1** and **0.5**, respectively. Cost is also per chosen unit. Changing g to kg only changes the label.
+**1** and **0.5**, respectively. Changing g to kg only changes the label.
+
+**Cost per pack.** If a 1000 g bag costs $0.90, set the pack size to 1000 and enter 0.90
+under **Cost per pack**. The app calculates $0.0009 per gram. When all ingredients have a cost,
+the recipe shows the ingredient cost per batch and per unit produced. Account for labor
+and other expenses separately.
 
 ### Day to day
 
@@ -104,6 +117,20 @@ You can also type the code or use a USB or Bluetooth scanner in the same field.
    product and updates the shopping list. Expired stock is excluded.
 
 If the finished product tracks expiry, you can enter its expiry date and batch when confirming.
+On mobile, open Production by tapping **Batches**.
+
+### Recording a sale
+
+Select **Record sale** next to an item with a recipe or scan its barcode. Enter the quantity
+sold and confirm. Only the finished product is deducted. Find the sale in **History**, also
+available under **Settings**. Payments and invoicing are handled separately.
+
+For example, start with 2 doughnuts and 1000 g of flour. If each batch makes 6 doughnuts
+using 250 g of flour, three batches leave 20 doughnuts and 250 g of flour. Sell four and
+you have **16 doughnuts and 250 g of flour**.
+
+When an item with a recipe runs low, BienAbasto suggests how many batches to make.
+You can still add it to your shopping list manually. Ingredients have their own restock levels.
 
 ## Shopping list
 
@@ -129,11 +156,10 @@ workspace) and **Recalculate** (discards your changes and goes back to the sugge
 Turn on **Track expiry** for items that expire (dairy, meat, medicine…). Every purchase or restock
 is saved as a **batch** with its date.
 
-- What **expires first** is used first (pressing **−** takes it from that batch).
-- **Expired stock doesn't count**: if everything you have has expired, the item shows as out of
-  stock and goes on the list.
-- The **Dashboard** shows batches that have expired or are about to. You can use 1 or **Discard**
-  the batch.
+- The earliest unexpired batch is used first. The **Dashboard** lets you enter the amount to use.
+- Available stock and inventory value exclude expired batches. Include them in a physical
+  count until you remove them with **Discard**.
+- If you try to use more than is available, the app warns you and leaves stock unchanged.
 - Discarding is recorded as **waste**: it doesn't count as usage, so it doesn't inflate the
   forecast.
 
@@ -177,7 +203,8 @@ The workspace admin can change:
   units, categories, locations and fields. Shared catalog entries use the workspace language
   and can be edited.
 - **Categories and locations:** add, rename or remove.
-- **Members:** the invite code and a button to generate a new one (the old one stops working).
+- In **Members**, **Suspend access** ends the member's sessions, stops notifications and
+  changes the invite code. Past activity is kept. You can reactivate access later.
 - **Import / export CSV:** to move your inventory to or from a spreadsheet.
 
 ### Custom fields
@@ -227,25 +254,21 @@ The first person to sign up on the installation **runs the server** and sees the
 If a setting is defined in the server's `.env` file, it wins over the app and shows as locked
 with 🔒.
 
-### Backups and moving servers
+### Automatic backups and moving to another computer
 
-Under *Settings → Server → Backups and migration*:
+Under **Settings → Server → Automatic backups**, check the last backup date. BienAbasto Local
+and Docker make an encrypted backup every 24 hours while running. If the app was off, it catches up
+on startup. It keeps 14 daily backups, 5 manual backups and 3 pre-restore copies. Each includes all workspaces.
 
-- **Download backup:** saves a file with **all** of the server's data (workspaces, accounts, items,
-  history, batches, purchases and settings). Keep it as a backup.
-- **Restore from a file:** replaces all data on this server with the data in a backup. You have to
-  type REPLACE to confirm, because it can't be undone.
+1. Before moving, select **Back up now**, then **Download encrypted backup**.
+2. Select **Save recovery key**. Store this file separately. Keep both the .bab backup and .txt key
+   off the computer in case the computer fails.
+3. On the new server choose **Restore a backup** before creating an account. Choose the .bab file
+   and load the .txt key. You can leave the key field empty on the original computer.
+4. Sign in again and check your products and recipes. Old sessions are closed.
 
-**To move to another server** (for example, from the version without Docker to Docker, or to a
-server on the internet):
-
-1. On your current server, press **Download backup**.
-2. Open the new server. Since it's empty, its first screen shows
-   **Coming from another installation?** → **Restore a backup…**
-3. Pick the file and sign in with your usual email and password.
-
-It also accepts the database file from a previous installation (`.db`) directly. In the version
-without Docker it's in `backend/data/bienabasto.db`.
+**Restore from a file** replaces all workspaces on the current server. Type REPLACE to confirm.
+Older .json and .db backups are accepted. JSON exports are unencrypted.
 
 ## Troubleshooting
 

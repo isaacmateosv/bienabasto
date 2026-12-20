@@ -195,7 +195,7 @@ def _dispatch(ws_id: int, alert_ids: List[int], test: bool) -> None:
                     "workspace": ws.name, "messages": msgs,
                 })
 
-        users = db.exec(select(User).where(User.workspace_id == ws.id)).all()
+        users = db.exec(select(User).where(User.workspace_id == ws.id, User.active.is_(True))).all()
         if config.smtp_enabled():
             for lang in {u.lang for u in users if u.email_alerts}:
                 to = [u.email for u in users if u.email_alerts and u.lang == lang]
@@ -207,7 +207,8 @@ def _dispatch(ws_id: int, alert_ids: List[int], test: bool) -> None:
                     _safe_email(to, title, text + (f"\n\n{config.app_url()}/#/compras" if config.app_url() else ""), html)
 
         user_lang = {u.id: u.lang for u in users}
-        subs = db.exec(select(PushSubscription).where(PushSubscription.workspace_id == ws.id)).all()
+        subs = db.exec(select(PushSubscription).where(PushSubscription.workspace_id == ws.id,
+                                                       PushSubscription.user_id.in_(list(user_lang)))).all()
         for lang in {user_lang.get(s.user_id, ws.lang) for s in subs}:
             group = [s for s in subs if user_lang.get(s.user_id, ws.lang) == lang]
             title, msgs = content(lang)

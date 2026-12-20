@@ -10,7 +10,7 @@
 
 **BienAbasto** es una app web para saber **qué tienes**, **qué se está acabando** y **qué hay que comprar**. Arma
 la lista de compras sola y te avisa a tiempo. Su núcleo no depende del giro: sirve igual para
-un hogar, un restaurante, una tienda o una oficina. Cada espacio solo personaliza la
+una repostería, un hogar, un restaurante, una tienda o una oficina. Cada espacio personaliza la
 terminología, los catálogos y los parámetros.
 
 **Bilingüe (español / inglés):** cada persona elige su idioma con el selector (menú lateral, pantalla
@@ -21,13 +21,28 @@ escritorio siguen el idioma del sistema. Para agregar otro idioma basta con un d
 > 📖 **¿Cómo se usa?** Lee el [manual de uso](frontend/manual/es.md). También está dentro de la app,
 > en **Ayuda** (menú lateral), en *Ajustes* y en la pantalla de acceso.
 
+## Empieza aquí
+
+- **Tengo un enlace del negocio.** Ábrelo en tu celular o computadora y elige **Unirme**. La persona que administra el negocio te dará el código de invitación.
+- **Trabajo en una computadora.** Descarga [BienAbasto Local](https://github.com/isaacmateosv/bienabasto/releases/latest). En Mac elige el ZIP de Apple Silicon (arm64) o Intel (x64). En Windows elige el ZIP x64. Descomprime todo el archivo y abre **BienAbasto Local**. Aparecerá el formulario en tu navegador. Crea un espacio y elige la plantilla que quieras.
+- **Compartimos el inventario entre equipos.** Usa el servidor con HTTPS. Las apps de barra de menú y bandeja son complementos opcionales para ese servidor.
+
+BienAbasto Local funciona en una computadora con la ventana abierta o minimizada. Incluye su propio servidor y SQLite. Los datos se guardan en `~/Library/Application Support/BienAbasto Local` en Mac o en `%LOCALAPPDATA%\BienAbasto Local` en Windows. Si ya hay un servidor de BienAbasto activo en 8000, se abre ese servidor. Para actualizar Local, cierra la versión anterior y abre la nueva con el mismo usuario. La firma comercial de los paquetes sigue pendiente y el sistema podría bloquearlos.
+
+## Respaldos automáticos
+
+La instalación Local y los archivos Compose incluyen respaldos cifrados cada 24 horas. La primera copia se crea al detectar datos y el servidor vuelve a revisar cada cinco minutos. Al reiniciar recupera la programación. Conserva 14 copias diarias, 5 manuales y 3 previas a restauraciones. En **Ajustes → Servidor** revisa la última copia y descarga el respaldo y la clave por separado. [Cómo recuperar los datos](frontend/manual/es.md).
+
+En Compose, el volumen `backups` guarda las copias y la clave permanece en `/data/recovery.key`. Puedes configurar `BACKUP_STORAGE` con una carpeta externa exclusiva y escribible por el usuario 10001. Las copias locales dependen del equipo. Guarda la clave en otra ubicación segura y comprueba regularmente una restauración. Las exportaciones JSON y las copias técnicas del actualizador se conservan por separado y requieren almacenamiento protegido.
+
 ## Qué hace
 
 | Necesidad | Cómo lo resuelve |
 |---|---|
 | Tener enlistado lo que hay | Inventario con categorías, ubicaciones, unidades, proveedor, costo, código de barras y campos libres |
 | Ir viendo lo que ya no tienes | Botones −/+, tocar la cantidad para escribirla exacta, **Conteo rápido** por ubicación y **escáner de códigos** |
-| Saber qué comprar sin hacer la lista | **Lista de compras automática**: entra todo lo que está bajo el mínimo o que se agotará antes de la próxima compra, con la cantidad sugerida |
+| Reponer existencias | Los artículos sin receta generan sugerencias de compra. Para los que tienen receta, se sugieren tandas y se permite comprar manualmente. |
+| Preparar y vender | **Producción** muestra cuánto hace falta por tanda. Al confirmar descuenta ingredientes y suma productos. **Registrar venta** descuenta solo el producto terminado y guarda el movimiento. El cobro y la facturación se gestionan aparte. |
 | Que avise cuando hay que comprar | **Push** al celular o la computadora (aunque la app esté cerrada), **correo**, avisos dentro de la app y **webhook** (Slack, Discord, ntfy, n8n…) |
 | Compartirlo con la familia o el equipo | Varios usuarios por espacio, que se unen con un código de invitación |
 | Que no se eche a perder nada | **Caducidad por lote**: se usa primero lo que vence antes, avisa antes de que venza y lo vencido no cuenta como existencia |
@@ -38,7 +53,12 @@ copiar la lista como texto o enviarla por correo, importar y exportar CSV, modo
 claro/oscuro, diseño móvil y app instalable (PWA). Consultar el inventario y guardar cambios
 requiere conexión con el servidor.
 
-### Reglas de reabastecimiento (iguales para cualquier giro)
+### Reglas de reabastecimiento
+
+Si mides la harina en gramos, para una bolsa de 1 kg que cuesta $0,90 escribe 1000 en
+**Se compra en múltiplos de** y 0,90 en **Costo por paquete**. La app calcula el costo por gramo
+y lo usa para estimar el costo de ingredientes por tanda. Usa la misma unidad para cada
+ingrediente en el inventario y la receta.
 
 ```
 existencia     = lo que hay, sin contar lo vencido (si el artículo controla caducidad)
@@ -48,9 +68,9 @@ días restantes = existencia / ritmo diario
 horizonte      = días de entrega + cada cuántos días compras
 nivel objetivo = max(nivel ideal (o 2× mínimo), ritmo diario × horizonte)
 
-Se agrega a la lista si:  existencia ≤ mínimo   ó   días restantes ≤ horizonte
-Cantidad sugerida = nivel objetivo − existencia, redondeada al empaque más cercano
-                    (sin quedar nunca en el mínimo o por debajo)
+Se sugiere reponer si la existencia ≤ mínimo o los días restantes ≤ horizonte
+Compra = nivel objetivo − existencia, redondeado al empaque más cercano que supere el mínimo
+Tandas = (nivel objetivo − existencia) / rendimiento, redondeado hacia arriba a una tanda entera como mínimo
 ```
 
 Un conteo que baja la existencia se registra como consumo, así que el pronóstico aprende
@@ -74,7 +94,7 @@ detergente no. Así funciona:
   la app ve 2 y, si eso está bajo el mínimo, lo pone en la lista de compras.
 - **Merma**: desechar algo (vencido, roto, echado a perder) resta existencia pero **no cuenta
   como consumo**, así no infla el pronóstico. Queda en el historial como «Merma».
-- El panel tiene una sección **Por vencer** con acciones rápidas (usar 1 o desechar).
+- En **Por vencer**, elige la cantidad de un lote vigente o descártalo como merma.
 - Si activas el control en algo que ya tenía existencia, eso queda como un lote «sin fecha» que
   puedes fechar después.
 
@@ -197,15 +217,16 @@ Primero copia la configuración y ajústala (al menos `POSTGRES_PASSWORD`):
 cp .env.example .env
 ```
 
-### 1. Local, en tu red
+### 1. Prueba local
 
 ```bash
 docker compose up -d
 ```
 
-Abre http://localhost:8000. Desde otro dispositivo de tu red funciona en
-`http://<ip-de-tu-equipo>:8000`, pero sin cámara ni push, porque no es HTTPS. Para eso usa la
-opción 2.
+Abre http://localhost:8000. Por defecto solo escucha en el equipo local. Para habilitar acceso
+en una red de confianza, configura `APP_BIND=0.0.0.0` y vuelve a crear el servicio. Usa HTTPS
+para la cámara y las notificaciones desde otros dispositivos. Antes de publicar una instalación
+vacía, define un `SETUP_CODE` privado o crea localmente la primera cuenta de administración.
 
 ### 2. Desde tu equipo, publicada con un túnel
 
@@ -247,11 +268,14 @@ Se puede combinar con el túnel rápido de la opción 2.
 ### Sin Docker (desarrollo)
 
 ```bash
-cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cd backend
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
 ```bash
-cd backend && .venv/bin/uvicorn app.main:app --reload
+.venv/bin/uvicorn app.main:app --reload
 ```
 
 ### Pruebas
@@ -260,11 +284,30 @@ cd backend && .venv/bin/uvicorn app.main:app --reload
 cd backend && .venv/bin/pip install pytest httpx && .venv/bin/python -m pytest -q
 ```
 
-## Antes de abrirla a internet
+## Entrega a una panadería
+
+Una persona del equipo técnico administra una instalación con PostgreSQL, HTTPS y una
+dirección estable. Entrega al negocio el enlace y el código para unirse. Los clientes de
+escritorio son opcionales y requieren un servidor. Desde el teléfono se puede añadir
+la web a la pantalla de inicio. Los movimientos requieren conexión.
+
+Para un piloto, usa una instalación por negocio. La primera cuenta administra el servidor y
+puede descargar o reemplazar la información de **todos** los espacios. Reserva esa cuenta para
+operaciones si hay más de un negocio. Una copia JSON puede contener claves privadas. Guárdala
+cifrada, fuera del servidor y con acceso restringido.
+
+### Comprobaciones antes de abrirla a internet
 
 - [ ] Crea tu espacio y luego, en *Ajustes → Servidor*, desactiva «Permitir crear espacios nuevos»
       (o pon `ALLOW_SIGNUP=false`). Los demás entran con tu código de invitación.
-- [ ] Cambia `POSTGRES_PASSWORD`.
+- [ ] Define un `POSTGRES_PASSWORD` único antes de inicializar la base de datos.
+- [ ] Configura el correo de salida y prueba la recuperación de contraseña desde otro dispositivo.
+- [ ] Configura la zona horaria del negocio en Ajustes. Para Ecuador continental usa `America/Guayaquil`.
+- [ ] Comprueba el recorrido de inventario, producción, venta y compra con un usuario de prueba.
+- [ ] Monitoriza `/api/health`. Responde 503 si falla la consulta a la base de datos.
+- [ ] Programa copias cifradas externas y prueba una restauración en una instancia vacía.
+- [ ] Prueba la actualización y el retorno a la versión anterior. El agente revierte la imagen de la app.
+      Si el esquema pierde compatibilidad tendrás que restaurar el respaldo de la base.
 - [ ] Con dominio propio: `APP_BIND=127.0.0.1`, para que solo se entre por Caddy.
 - [ ] Define la dirección pública (*Ajustes → Servidor* o `APP_URL`) para que los correos lleven el enlace correcto.
 - [ ] Respaldos: el volumen `db_data` (o `app_data` con SQLite). Por ejemplo:
@@ -293,7 +336,8 @@ manda sobre la app y ahí aparece bloqueada. Las principales:
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | — | Correo (`SMTP_SECURITY`: `starttls`, `ssl` o `none`) |
 | `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | autogenerada | Claves de push. Fíjala si borras la base y no quieres que todos vuelvan a activar los avisos |
 | `DOMAIN` / `TUNNEL_TOKEN` | — | Para los perfiles `https` / `tunnel` |
-| `APP_BIND`, `APP_PORT` | `0.0.0.0`, `8000` | Dónde escucha el contenedor |
+| `SETUP_CODE` | — | Código privado opcional que protege la primera cuenta y la restauración inicial |
+| `APP_BIND`, `APP_PORT` | `127.0.0.1`, `8000` | Dónde escucha el contenedor |
 
 ## Siguientes pasos posibles
 

@@ -78,6 +78,7 @@ def save_recipe(output_id: int, data: RecipeIn, ctx: Ctx = Depends(current), db:
     recipe.ingredients = [{"item_id": line.item_id, "quantity": float(line.quantity), "unit": items[line.item_id].unit}
                           for line in data.ingredients]
     db.add(recipe)
+    logic.sync_list(db, ctx.ws, commit=False)
     db.commit()
     db.refresh(recipe)
     return recipe
@@ -134,7 +135,7 @@ def produce(output_id: int, data: ProductionIn, ctx: Ctx = Depends(current), db:
     result = production_preview(db, ctx, recipe, items, data.batches)
     if not result["can_produce"]:
         raise HTTPException(409, "Faltan ingredientes. Revisa las existencias antes de confirmar")
-    if data.expires_on and data.expires_on < logic.today():
+    if data.expires_on and data.expires_on < logic.today(ctx.ws):
         raise HTTPException(400, "La fecha de caducidad debe ser hoy o una fecha futura")
     if not result["output"]["track_expiry"] and (data.expires_on or lot):
         raise HTTPException(400, "Activa el control de caducidad para registrar la fecha o el lote")

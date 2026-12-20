@@ -6,7 +6,8 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (x) => (x == null ? "" : (+x).toLocaleString(LOCALES[LANG], { maximumFractionDigits: 4, useGrouping: false }));
-const measuredUnit = (unit) => /^(g|kg|mg|lb|lbs|oz|l|ml|cl|dl|gramos?|kilogramos?|kilos?|libras?|onzas?|litros?|mililitros?|grams?|kilograms?|pounds?|ounces?|lit(er|re)s?|millilit(er|re)s?)$/i.test(unit.trim());
+// También reconoce las abreviaturas de las hojas de costos importadas (GR, LT, etc.).
+const measuredUnit = (unit) => /^(g|grs?|kgs?|mg|lbs?|oz|fl oz|l|lts?|ml|cl|dl|gal|galón|galones|gallons?|gramos?|kilogramos?|kilos?|libras?|onzas?|litros?|mililitros?|grams?|kilograms?|pounds?|ounces?|lit(er|re)s?|millilit(er|re)s?)\.?$/i.test(unit.trim());
 function parseQuantity(value) {
   const trimmed = value.trim();
   return /^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(trimmed) ? Number(trimmed.replace(",", ".")) : NaN;
@@ -21,7 +22,7 @@ const shortDate = (iso) => {
   const mon = MONTHS[LANG][m - 1], year = y !== new Date().getFullYear() ? " " + y : "";
   return LANG === "en" ? `${mon} ${d}${year}` : `${d} ${mon}${year}`;
 };
-const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const todayISO = () => new Intl.DateTimeFormat("sv-SE", { timeZone: S.me?.workspace.time_zone || undefined }).format(new Date());
 const fieldDefs = () => S.me?.workspace.field_defs || [];
 const daysText = (n) => (n < 0 ? L(n === -1 ? "venció hace 1 día" : "venció hace {n} días", { n: -n })
   : n === 0 ? L("vence hoy") : n === 1 ? L("vence mañana") : L("vence en {n} días", { n }));
@@ -30,10 +31,13 @@ const daysText = (n) => (n < 0 ? L(n === -1 ? "venció hace 1 día" : "venció h
 async function api(path, opts = {}) {
   const headers = { "Content-Type": opts.raw ? "application/octet-stream" : "application/json", "X-Lang": LANG };
   if (S.token) headers.Authorization = "Bearer " + S.token;
+  if (opts.recoveryKey) headers["X-Recovery-Key"] = opts.recoveryKey;
+  if (opts.setupCode) headers["X-Setup-Code"] = opts.setupCode;
   let res;
+  const signal = !opts.method && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20000) : undefined;
   try {
     res = await fetch("/api" + path, {
-      method: opts.method || "GET", headers,
+      method: opts.method || "GET", headers, signal,
       body: opts.raw !== undefined ? opts.raw : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
   } catch (e) {
@@ -51,7 +55,7 @@ async function api(path, opts = {}) {
       ? L("El servidor no responde ({code}). Inténtalo en un momento.", { code: res.status })
       : L("Error del servidor ({code})", { code: res.status }));
     if (Array.isArray(msg)) msg = L("Revisa los datos: ") + msg.map((d) => d.loc?.slice(-1)[0]).join(", ");
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   return data;
 }
@@ -92,14 +96,24 @@ document.addEventListener("click", (e) => {
 
 // ---------- Auth ----------
 function logoutLocal() {
-  S.token = null; S.me = null;
+  clearInterval(boot._t);
+  S.token = null; S.me = null; S.cfg = null; S.items = []; S.alerts = [];
+  $("#modal-root").replaceChildren();
   localStorage.removeItem("token");
   renderAuth();
 }
 
-async function renderAuth(mode = "login") {
+function connectionError(error, target = $("#app")) {
+  target.innerHTML = `<main class="auth"><img src="/static/icon.svg" alt="" width="44" height="44">
+    <h1>BienAbasto</h1><p role="alert">${esc(error.message)}</p>
+    <button class="btn primary" id="retry">${L("Volver a intentar")}</button></main>`;
+  $("#retry", target).onclick = () => location.reload();
+}
+
+async function renderAuth(mode) {
   let profiles = {};
-  try { [profiles, S.cfg] = await Promise.all([api("/profiles"), api("/config")]); } catch (e) { /* sin conexión */ }
+  try { [profiles, S.cfg] = await Promise.all([api("/profiles"), api("/config")]); } catch (e) { return connectionError(e); }
+  mode ||= S.cfg.can_restore ? "new" : "login";
   const signup = S.cfg?.signup_enabled !== false;
   if (mode === "new" && !signup) mode = "login";
   S.authMode = mode;
@@ -124,7 +138,7 @@ async function renderAuth(mode = "login") {
         <ul class="auth-points">
           <li>${L("Lista de compras automática, con cantidades")}</li>
           <li>${L("Avisos antes de que algo se acabe o venza")}</li>
-          <li>${L("Para hogar, restaurante, tienda u oficina")}</li>
+          <li>${L("Para reposterías, hogares, restaurantes, tiendas y oficinas")}</li>
         </ul>
       </div>
       <small>${L("Código abierto · tus datos en tu servidor")}</small>
@@ -140,17 +154,19 @@ async function renderAuth(mode = "login") {
           ${signup ? `<button role="tab" aria-selected="${mode === "new"}" data-m="new" class="${mode === "new" ? "on" : ""}">${L("Crear espacio")}</button>` : ""}
           <button role="tab" aria-selected="${mode === "join"}" data-m="join" class="${mode === "join" ? "on" : ""}">${L("Unirme")}</button>
         </div>
+        ${S.cfg.setup_code_required && mode === "new" ? `<label class="field">${L("Código de activación")}<input type="password" id="setup-code" autocomplete="off" required form="auth-form">
+          <span class="hint">${L("Lo proporciona quien instaló el servidor. También se usa para restaurar una copia.")}</span></label>` : ""}
         <form class="stack" id="auth-form">
           ${mode !== "login" ? `<label class="field">${L("Tu nombre")}<input name="name" required autocomplete="name"></label>` : ""}
           <label class="field">${L("Correo")}<input name="email" type="email" required autocomplete="email" placeholder="${L("tu@correo.com")}"></label>
           ${mode === "login" ? pw("password", L("Contraseña"), "current-password", 1)
             : pw("password", L("Contraseña"), "new-password", 8, L("Mínimo 8 caracteres.")) + pw("password2", L("Repite la contraseña"), "new-password", 8)}
           ${mode === "new" ? `
-            <label class="field">${L("Nombre del espacio")}<input name="workspace_name" placeholder="${L("Ej. Casa, Restaurante Centro")}" required></label>
+            <label class="field">${L("Nombre del espacio")}<input name="workspace_name" placeholder="${L("Ej. Panadería Central")}" required></label>
             <div><span class="field">${L("¿Para qué lo usarás?")}</span>
             <span class="hint">${L("(ajusta términos y catálogos; podrás cambiarlo)")}</span>
             <div class="profiles" style="margin-top:8px">
-              ${Object.entries(profiles).map(([k, p], i) => `<label><input type="radio" name="profile" value="${k}" ${k === "hogar" || (!profiles.hogar && i === 0) ? "checked" : ""}>${esc(p.label)}</label>`).join("")}
+              ${Object.entries(profiles).sort(([a], [b]) => (b === "reposteria") - (a === "reposteria")).map(([k, p]) => `<label><input type="radio" name="profile" value="${k}" required>${esc(p.label)}</label>`).join("")}
             </div></div>` : ""}
           ${mode === "join" ? `<label class="field">${L("Código de invitación")}<input name="join_code" required placeholder="${L("Ej. A1B2C3")}" style="text-transform:uppercase">
             <span class="hint">${L("Pídele el código a quien administra el espacio (Ajustes → Miembros).")}</span></label>` : ""}
@@ -159,9 +175,9 @@ async function renderAuth(mode = "login") {
         </form>
         ${mode === "login" && signup ? `<p class="auth-alt">${L("¿Primera vez?")} <button type="button" class="link-btn" data-go="new">${L("Crea tu espacio")}</button></p>`
           : mode !== "login" ? `<p class="auth-alt">${L("¿Ya tienes cuenta?")} <button type="button" class="link-btn" data-go="login">${L("Inicia sesión")}</button></p>` : ""}
-        ${S.cfg?.can_restore ? `<div class="restore-offer"><b>${L("¿Vienes de otra instalación?")}</b>
-          <span class="hint">${L("Sube tu copia (.json) o tu base de datos anterior (.db) y entra con tu cuenta de siempre.")}</span>
-          <label class="btn">${L("Restaurar una copia…")}<input type="file" id="setup-restore" accept=".json,.db,.sqlite,application/json" hidden></label></div>` : ""}
+        ${S.cfg?.can_restore && mode === "new" ? `<div class="restore-offer"><b>${L("¿Vienes de otra instalación?")}</b>
+          <span class="hint">${L("Sube tu respaldo (.bab, .json o .db) e inicia sesión con tu cuenta de siempre.")}</span>
+          <label class="btn">${L("Restaurar una copia…")}<input type="file" id="setup-restore" accept=".bab,.json,.db,.sqlite,application/json" hidden></label></div>` : ""}
         <p class="auth-alt" style="margin-top:10px"><a href="#/ayuda" class="link-btn">📖 ${L("Manual de uso")}</a></p>
       </div>
     </main>
@@ -169,11 +185,8 @@ async function renderAuth(mode = "login") {
   $$("[data-go]").forEach((b) => (b.onclick = () => renderAuth(b.dataset.go)));
   if ($("#setup-restore")) $("#setup-restore").onchange = run(async (e) => {
     const file = e.target.files[0]; e.target.value = ""; if (!file) return;
-    toast(L("Restaurando…"));
-    const r = await api("/setup/restore", { method: "POST", raw: file });
-    S.cfg = null;
-    await renderAuth("login");
-    toast(L("Listo: {users} usuario(s) y {items} artículo(s). Entra con tu correo y contraseña de siempre.", { users: r.users, items: r.items }));
+    if ($("#setup-code") && !$("#setup-code").reportValidity()) return;
+    return restoreFile(file, true);
   });
   $$(".pw-toggle").forEach((b) => (b.onclick = () => {
     const i = b.previousElementSibling, show = i.type === "password";
@@ -198,11 +211,13 @@ async function renderAuth(mode = "login") {
       return toast(L("Las contraseñas no coinciden"), true);
     }
     const body = { ...form, lang: LANG };
-    const r = await api(mode === "login" ? "/auth/login" : "/auth/register", { method: "POST", body });
+    if (mode === "new") body.time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const r = await api(mode === "login" ? "/auth/login" : "/auth/register", { method: "POST", body, setupCode: $("#setup-code")?.value });
     S.token = r.token;
     localStorage.setItem("token", r.token);
     S.me = { user: r.user, workspace: r.workspace };
-    location.hash = mode === "new" ? "#/inventario" : "#/panel";
+    S.cfg = null;
+    history.replaceState(null, "", mode === "new" ? "#/inventario" : "#/panel");
     await boot();
   });
 }
@@ -228,7 +243,8 @@ function shell() {
       <div class="brand"><img src="/static/icon.svg" alt=""><div>${esc(S.me.workspace.name)}<small>${esc(S.me.user.name)}</small></div></div>
       ${Object.entries(ROUTES).map(([k, r]) => `
         <a href="#/${k}" class="${k === route ? "active" : ""} ${r.hideM ? "hide-m" : ""}">
-          <span class="ico" aria-hidden="true">${r.ico}</span><span>${esc(r.label())}</span>
+          <span class="ico" aria-hidden="true">${r.ico}</span><span class="nav-long">${esc(r.label())}</span>
+          <span class="nav-short">${esc(k === "panel" && LANG === "en" ? "Home" : k === "produccion" ? L("Tandas") : k === "compras" && r.label() === L("Lista de compras") ? L("Compras") : r.label())}</span>
           ${k === "panel" && unseen ? `<span class="badge">${unseen}</span>` : ""}
           ${k === "compras" && S.pending ? `<span class="badge" style="background:var(--brand);color:var(--brand-ink)">${S.pending}</span>` : ""}
         </a>`).join("")}
@@ -236,12 +252,13 @@ function shell() {
       <div class="hide-m nav-lang">${langSwitch()}</div>
       <a href="#" id="logout" class="hide-m"><span class="ico">⎋</span><span>${L("Cerrar sesión")}</span></a>
     </nav>
-    <main id="view"></main>
+    <main id="view"><p role="status" class="hint">${L("Cargando…")}</p></main>
   </div>`;
   $("#logout").onclick = run(async (e) => { e.preventDefault(); await api("/auth/logout", { method: "POST" }).catch(() => {}); logoutLocal(); });
   const r = ROUTES[route] || ROUTES.panel;
   document.title = `${r.label()} · ${S.me.workspace.name}`;
-  r.view($("#view")).catch((e) => toast(e.message, true));
+  const view = $("#view");
+  r.view(view).catch((e) => { if (view.isConnected) connectionError(e, view); });
 }
 
 async function loadCatalogs() {
@@ -262,7 +279,8 @@ async function pollAlerts(notifyNew = true) {
     }
     const badge = $('nav a[href="#/panel"] .badge');
     const unseen = S.alerts.filter((a) => !a.seen).length;
-    if (badge) badge.textContent = unseen;
+    if (badge && !unseen) badge.remove();
+    else if (badge) badge.textContent = unseen;
     else if (unseen && $('nav a[href="#/panel"]')) $('nav a[href="#/panel"]').insertAdjacentHTML("beforeend", `<span class="badge">${unseen}</span>`);
   } catch (e) { /* silencioso */ }
 }
@@ -281,8 +299,8 @@ function setPending(n) {
 function statusPill(st) { return `<span class="pill ${st.level}">${LEVEL[st.level]}</span>`; }
 
 function stockBar(it) {
-  const ref = it.target_quantity || it.min_quantity * 2 || it.quantity || 1;
-  const pct = Math.max(0, Math.min(100, (it.quantity / ref) * 100));
+  const ref = it.target_quantity || it.min_quantity * 2 || it.status.usable_qty || 1;
+  const pct = Math.max(0, Math.min(100, (it.status.usable_qty / ref) * 100));
   return `<div class="bar ${it.status.level}"><i style="width:${pct}%"></i></div>`;
 }
 
@@ -306,31 +324,39 @@ function itemMeta(it) {
   const st = it.status;
   if (st.days_left != null) parts.push(L("~{n} días restantes", { n: Math.max(0, Math.round(st.days_left)) }));
   if (st.reason && st.level !== "ok") parts.push(st.reason);
+  else if (st.expired_qty) parts.push(L("{q} vencido", { q: num(st.expired_qty) + " " + it.unit }));
   if (st.next_expiry && st.expiry_level === "none") parts.push(L("Vence {date}", { date: shortDate(st.next_expiry) }));
   return parts.filter(Boolean).map(esc).join(" · ");
 }
 
 function itemRow(it) {
   const exact = measuredUnit(it.unit);
-  const consume = exact ? T("consume") : `${T("consume")} 1 ${it.unit}`;
-  const add = exact || it.track_expiry ? L("Agregar") : L("Agregar {q} {u}", { q: 1, u: it.unit });
+  const recipe = it.status.suggested_batches != null;
+  const consume = recipe ? L("Vender o usar") : exact ? T("consume") : `${T("consume")} 1 ${it.unit}`;
+  const add = exact || recipe || it.track_expiry ? L("Agregar") : L("Agregar {q} {u}", { q: 1, u: it.unit });
   return `<div class="card item" data-id="${it.id}">
     <div class="info" data-edit="${it.id}">
       <div class="name">${esc(it.name)} ${it.status.level !== "ok" ? statusPill(it.status) : ""} ${expiryPill(it.status)}</div>
       <div class="meta">${itemMeta(it)}</div>
+      ${recipe ? `<button class="link-btn" data-sell="${it.id}" ${it.status.usable_qty <= 0 ? "disabled" : ""}>${L("Registrar venta")}</button>` : ""}
+      ${it.status.suggested_batches ? `<a class="link-btn" href="#/produccion?item=${it.id}">${L(it.status.suggested_batches === 1 ? "Preparar una tanda" : "Preparar {n} tandas", { n: it.status.suggested_batches })}</a>` : ""}
       ${stockBar(it)}
     </div>
-    <button class="btn icon" data-mv="out" data-id="${it.id}" aria-label="${esc(consume)} · ${esc(it.name)}" title="${esc(consume)}">−</button>
-    <button class="qty qty-btn" data-set="${it.id}" title="${L("Escribir cantidad exacta")}" aria-label="${L("Cantidad de {name}: {q} {u}. Tocar para cambiar", { name: esc(it.name), q: num(it.quantity), u: esc(it.unit) })}">${num(it.quantity)}<small>${esc(it.unit)}</small></button>
+    <button class="btn icon" data-mv="out" data-id="${it.id}" ${it.status.usable_qty <= 0 ? "disabled" : ""} aria-label="${esc(consume)} · ${esc(it.name)}" title="${esc(consume)}">−</button>
+    <button class="qty qty-btn" data-set="${it.id}" title="${L("Escribir cantidad exacta")}" aria-label="${L("Cantidad de {name}: {q} {u} · Toca para cambiar", { name: esc(it.name), q: num(it.status.usable_qty), u: esc(it.unit) })}">${num(it.status.usable_qty)}<small>${esc(it.unit)}</small></button>
     <button class="btn icon" data-mv="in" data-id="${it.id}" aria-label="${esc(add)} · ${esc(it.name)}" title="${esc(add)}">+</button>
   </div>`;
 }
 
 function bindItemRows(root, reload) {
+  $$("[data-sell]", root).forEach((button) => (button.onclick = () => {
+    const item = S.items.find((row) => row.id === +button.dataset.sell);
+    scanSheet(item, reload, { kind: "sale" });
+  }));
   $$("[data-mv]", root).forEach((b) => (b.onclick = run(async () => {
     const it = S.items.find((i) => i.id === +b.dataset.id);
     const kind = b.dataset.mv;
-    if (measuredUnit(it.unit) || (kind === "in" && it.track_expiry)) return scanSheet(it, reload, { kind });
+    if (measuredUnit(it.unit) || it.status.suggested_batches != null || (kind === "in" && it.track_expiry)) return scanSheet(it, reload, { kind });
     b.disabled = true;
     try {
       await api(`/items/${it.id}/movements`, { method: "POST", body: { kind, amount: 1 } });
@@ -343,15 +369,18 @@ function bindItemRows(root, reload) {
     const it = S.items.find((i) => i.id === +b.dataset.set);
     scanSheet(it, reload, { kind: "adjust" });
   })));
-  $$("[data-edit]", root).forEach((el) => (el.onclick = () => openItemModal(S.items.find((i) => i.id === +el.dataset.edit), reload)));
+  $$("[data-edit]", root).forEach((el) => (el.onclick = (event) => {
+    if (!event.target.closest("a,button")) openItemModal(S.items.find((i) => i.id === +el.dataset.edit), reload);
+  }));
 }
 
 function modal(html, onMount) {
   const root = $("#modal-root");
   root.innerHTML = `<div class="backdrop"><div class="card modal" role="dialog" aria-modal="true">${html}</div></div>`;
-  const close = () => (root.innerHTML = "");
+  const close = () => { root.replaceChildren(); document.removeEventListener("keydown", onEscape); };
+  const onEscape = (event) => { if (event.key === "Escape") close(); };
   $(".backdrop", root).onclick = (e) => { if (e.target.classList.contains("backdrop")) close(); };
-  document.addEventListener("keydown", function k(e) { if (e.key === "Escape") { close(); document.removeEventListener("keydown", k); } });
+  document.addEventListener("keydown", onEscape);
   onMount?.(root, close);
   if (!root.contains(document.activeElement)) $("input,select", root)?.focus();
   return close;
@@ -375,12 +404,15 @@ function openItemModal(it, reload, preset = {}) {
         <div class="hint">${L("Usa unidades para contar, g para gramos o kg para kilogramos. Usa la misma medida para todas las cantidades del artículo.")}</div></label>
       <label>${L("Existencia actual")} <span data-unit></span><input name="quantity" type="number" step="any" min="0" inputmode="decimal" value="${it.quantity}"></label>
       <label>${L("Mínimo (punto de reorden)")} <span data-unit></span><input name="min_quantity" type="number" step="any" min="0" inputmode="decimal" value="${it.min_quantity}">
-        <div class="hint">${L("Al llegar aquí se agrega a la lista.")}</div></label>
+        <div class="hint">${L(it.status?.suggested_batches != null ? "Al llegar aquí se sugieren tandas." : "Al llegar aquí se agrega a la lista.")}</div></label>
       <label>${L("Nivel ideal")} <span data-unit></span><input name="target_quantity" type="number" step="any" min="0" inputmode="decimal" value="${it.target_quantity}">
         <div class="hint">${L("Cuánto quieres tener tras {verb}. 0 = el doble del mínimo.", { verb: esc(T("restock").toLowerCase()) })}</div></label>
       <label>${L("Se compra en múltiplos de")} <span data-unit></span><input name="pack_size" type="number" step="any" min="0.0001" inputmode="decimal" value="${it.pack_size}">
         <div class="hint">${L("Ejemplos: 12 unidades por docena, 500 g por bolsa o 0,5 kg por bolsa.")}</div></label>
       <label>${esc(T("supplier"))}<input name="supplier" value="${esc(it.supplier || "")}"></label>
+      <label id="pack-cost" hidden>${L("Costo por paquete")} <span id="pack-label"></span>
+        <input name="pack_cost" type="text" inputmode="decimal" autocomplete="off">
+        <span class="hint">${L("Escribe el precio del paquete o el costo unitario. La app calcula el otro valor.")}</span></label>
       <label>${L("Costo por unidad de medida")} <span data-unit></span><input name="unit_cost" type="number" step="any" min="0" inputmode="decimal" value="${it.unit_cost ?? ""}"></label>
       <label>${L("Días de entrega")}<input name="lead_time_days" type="number" min="0" value="${it.lead_time_days ?? ""}" placeholder="${S.me.workspace.default_lead_time_days} ${L("(general)")}"></label>
       <label>${L("Código de barras / SKU")}<span class="row" style="flex-wrap:nowrap;margin-top:4px">
@@ -410,7 +442,30 @@ function openItemModal(it, reload, preset = {}) {
     </div>`, (root, close) => {
     $("#cancel", root).onclick = close;
     const form = $("#item-form", root);
+    const packCost = form.elements.pack_cost;
+    const cost = form.elements.unit_cost;
+    const size = form.elements.pack_size;
+    // El inventario y las recetas siempre usan el costo por unidad de medida.
+    const showPackCost = () => {
+      const pack = size.valueAsNumber;
+      const enabled = Number.isFinite(pack) && pack > 0 && pack !== 1;
+      $("#pack-cost", form).hidden = packCost.disabled = !enabled;
+      packCost.setCustomValidity("");
+      if (!enabled) return;
+      $("#pack-label", form).textContent = `(${num(pack)} ${form.unit.value.trim()})`;
+      packCost.value = cost.value === "" ? "" : (cost.valueAsNumber * pack).toLocaleString(LOCALES[LANG], {
+        useGrouping: false, maximumFractionDigits: 10,
+      });
+    };
+    packCost.oninput = () => {
+      const price = packCost.value.trim() === "" ? null : parseQuantity(packCost.value);
+      const valid = price === null || Number.isFinite(price / size.valueAsNumber);
+      packCost.setCustomValidity(valid ? "" : L("Cantidad inválida"));
+      if (valid) cost.value = price === null ? "" : Number((price / size.valueAsNumber).toPrecision(14));
+    };
+    cost.oninput = size.oninput = showPackCost;
     const showUnit = () => {
+      showPackCost();
       const unit = form.unit.value.trim();
       $$("[data-unit]", form).forEach((label) => { label.textContent = unit ? `(${unit})` : ""; });
     };
@@ -440,12 +495,13 @@ function openItemModal(it, reload, preset = {}) {
       const f = Object.fromEntries(new FormData(ev.target));
       const unit = f.unit.trim();
       if (!unit) return toast(L("Escribe una unidad de medida"), true);
+      if (!isNew && it.track_expiry && !form.track_expiry.checked && !confirm(L("Al desactivar la caducidad perderás las fechas y números de lote. ¿Continuar?"))) return;
       if (!isNew && unit !== it.unit && !confirm(L("¿Cambiar de {old} a {new}? Las cantidades guardadas conservarán su valor numérico.", { old: it.unit, new: unit }))) return;
       const custom = {};
       $$("#custom .row", root).forEach((r) => { const [k, v] = $$("input", r).map((i) => i.value.trim()); if (k) custom[k] = v; });
       $$("[data-fk]", root).forEach((i) => { custom[i.dataset.fk] = i.type === "checkbox" ? i.checked : i.value; });
       const body = {
-        name: f.name, code: f.code || null, unit, supplier: f.supplier || null, notes: f.notes || null,
+        updated_at: it.updated_at, name: f.name, code: f.code || null, unit, supplier: f.supplier || null, notes: f.notes || null,
         category_id: f.category_id ? +f.category_id : null, location_id: f.location_id ? +f.location_id : null,
         quantity: +f.quantity || 0, min_quantity: +f.min_quantity || 0, target_quantity: +f.target_quantity || 0,
         pack_size: +f.pack_size || 1, unit_cost: f.unit_cost === "" ? null : +f.unit_cost,
@@ -453,7 +509,12 @@ function openItemModal(it, reload, preset = {}) {
         track_expiry: !!form.track_expiry.checked,
         initial_expires_on: f.initial_expires_on || null, initial_lot: f.initial_lot || null,
       };
-      await api(isNew ? "/items" : `/items/${it.id}`, { method: isNew ? "POST" : "PUT", body });
+      const submit = $('button[type="submit"]', root);
+      if (submit.disabled) return;
+      submit.disabled = true;
+      try {
+        await api(isNew ? "/items" : `/items/${it.id}`, { method: isNew ? "POST" : "PUT", body });
+      } finally { submit.disabled = false; }
       close(); toast(L("Guardado")); await reload(); pollAlerts();
     });
     if (!isNew) {
@@ -473,9 +534,14 @@ async function viewProduction(el) {
   const byOutput = new Map(recipes.map((recipe) => [recipe.output_id, recipe]));
   el.innerHTML = `<h1>${L("Producción")}</h1>
     <p class="sub">${L("Guarda una receta y registra cuántas tandas preparaste.")}</p>
+    ${!recipes.length && S.me.workspace.profile === "reposteria" ? `<p class="hint">${L("Elige lo que vas a preparar. Si vendes donas, selecciona Donas y agrega la harina como ingrediente de su receta.")}</p>` : ""}
     ${items.length ? `<label>${L("Producto terminado")}<select id="recipe-product">
       <option value="">${L("Elige un producto…")}</option>
-      ${items.map((item) => `<option value="${item.id}">${esc(item.name)}${byOutput.has(item.id) ? ` · ${L("Con receta")}` : ""}</option>`).join("")}
+      ${[true, false].map((saved) => {
+        const group = items.filter((item) => byOutput.has(item.id) === saved);
+        return !group.length ? "" : `<optgroup label="${L(saved ? "Mis recetas" : "Configurar otra receta")}">
+          ${group.map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join("")}</optgroup>`;
+      }).join("")}
     </select></label><div id="recipe-detail" style="margin-top:12px"></div>` : `
     <div class="card empty"><b>${L("Agrega el producto terminado y sus ingredientes al inventario.")}</b>
       <a class="btn" href="#/inventario">${esc(T("items"))}</a></div>`}`;
@@ -489,21 +555,28 @@ async function viewProduction(el) {
       return;
     }
     const recipe = byOutput.get(item.id);
+    const priced = recipe && recipe.output_unit === item.unit && recipe.ingredients.every((line) => {
+      const ingredient = byId.get(line.item_id);
+      return ingredient?.unit === line.unit && ingredient.unit_cost != null;
+    });
+    const batchCost = priced ? recipe.ingredients.reduce((sum, line) => sum + line.quantity * byId.get(line.item_id).unit_cost, 0) : null;
     detail.innerHTML = `<div class="card">
       <div class="row between"><h2 style="margin:0">${L("Receta de {name}", { name: esc(item.name) })}</h2>
         <button class="btn" id="edit-recipe">${L(recipe ? "Editar receta" : "Configurar receta")}</button></div>
       ${recipe ? `<p>${L("Rendimiento por tanda: {q} {u}", { q: num(recipe.output_quantity), u: esc(recipe.output_unit) })}</p>
         <ul>${recipe.ingredients.map((line) => `<li>${esc(byId.get(line.item_id)?.name || L("Ingrediente eliminado"))}
           · ${num(line.quantity)} ${esc(line.unit)}</li>`).join("")}</ul>
+        ${priced ? `<p>${L("Ingredientes por tanda")} <b>${esc(money(batchCost))}</b> · ${esc(money(batchCost / recipe.output_quantity))} / ${esc(recipe.output_unit)}</p>`
+          : `<p class="hint">${L("Revisa las unidades y completa el costo de cada ingrediente para ver el costo por tanda.")}</p>`}
         <form id="production-form" class="row">
-          <label>${L("Número de tandas")}<input name="batches" type="number" min="1" max="10000" step="1" value="1" required></label>
+          <label>${L("Número de tandas")}<input name="batches" type="number" min="1" max="10000" step="1" value="${Math.min(item.status.suggested_batches || 1, 10000)}" required></label>
           <button class="btn primary">${L("Revisar tanda")}</button>
         </form>` : `<p class="hint">${L("Indica cuánto produce una tanda y qué cantidad usa de cada ingrediente.")}</p>`}
     </div>`;
     $("#edit-recipe", detail).onclick = () => openRecipeEditor(item, recipe, items, (updated) => {
-      byOutput.set(item.id, updated);
-      picker.selectedOptions[0].textContent = `${item.name} · ${L("Con receta")}`;
-      draw();
+      history.replaceState(null, "", "#/produccion?item=" + updated.output_id);
+      shell();
+      api("/shopping").then((list) => setPending(list.lines.length)).catch(() => {});
     });
     const form = $("#production-form", detail);
     if (form) form.onsubmit = run(async (ev) => {
@@ -520,7 +593,10 @@ async function viewProduction(el) {
     });
   };
   picker.value = params().get("item") || "";
-  picker.onchange = draw;
+  picker.onchange = () => {
+    history.replaceState(null, "", "#/produccion" + (picker.value ? "?item=" + picker.value : ""));
+    draw();
+  };
   draw();
 }
 
@@ -589,12 +665,12 @@ function openRecipeEditor(item, recipe, items, onSave) {
 function openProductionPreview(outputId, preview) {
   const output = preview.output;
   const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
-  modal(`<h3>${L("Revisar tanda")}</h3>
+  modal(`<h3>${L(preview.batches === 1 ? "Revisar tanda" : "Revisar {n} tandas", { n: preview.batches })}</h3>
     <p>${L("Obtendrás {q} {u} de {name}.", { q: num(output.quantity), u: esc(output.unit), name: esc(output.name) })}</p>
-    <div style="overflow:auto"><table><thead><tr><th>${L("Ingrediente")}</th><th>${L("Necesitas")}</th>
+    <div style="overflow:auto"><table class="batch-preview"><thead><tr><th>${L("Ingrediente")}</th><th>${L("Necesitas")}</th>
       <th>${L("Disponible")}</th><th>${L("Faltante")}</th></tr></thead><tbody>
       ${preview.ingredients.map((line) => `<tr><td>${esc(line.name)}</td><td>${num(line.required)} ${esc(line.unit)}</td>
-        <td>${num(line.available)} ${esc(line.unit)}</td><td>${line.shortage ? `${num(line.shortage)} ${esc(line.unit)}` : "—"}</td></tr>`).join("")}
+        <td>${num(line.available)} ${esc(line.unit)}</td><td class="${line.shortage ? "shortage" : ""}">${line.shortage ? `${num(line.shortage)} ${esc(line.unit)}` : "—"}</td></tr>`).join("")}
     </tbody></table></div>
     ${!preview.can_produce ? `<p class="hint">${L("Registra la entrada de los ingredientes que faltan y vuelve a revisar.")}</p>` : ""}
     <form id="confirm-production">
@@ -602,7 +678,7 @@ function openProductionPreview(outputId, preview) {
         <label>${L("Caducidad (opcional)")}<input name="expires_on" type="date" min="${todayISO()}"></label>
         <label>${L("Lote (opcional)")}<input name="lot" maxlength="100"></label></div>` : ""}
       <div class="actions"><button type="button" class="btn" id="cancel-production">${L("Cerrar")}</button>
-        ${preview.can_produce ? `<button class="btn primary" id="record-production">${L("Registrar una tanda")}</button>` : ""}</div>
+        ${preview.can_produce ? `<button class="btn primary" id="record-production">${preview.batches === 1 ? L("Registrar una tanda") : L("Registrar {n} tandas", { n: preview.batches })}</button>` : ""}</div>
     </form>`, (root, close) => {
     $("#cancel-production", root).onclick = close;
     if (!preview.can_produce) return;
@@ -620,7 +696,9 @@ function openProductionPreview(outputId, preview) {
         } });
         close();
         toast(L("Producción registrada. Se actualizaron el inventario y la lista de compras."));
+        shell();
         pollAlerts();
+        api("/dashboard").then((d) => setPending(d.shopping_pending)).catch(() => {});
       } finally {
         button.disabled = false;
       }
@@ -661,7 +739,9 @@ async function renderBatches(box, it, onChange) {
   $$("[data-bdis]", box).forEach((b) => (b.onclick = run(async () => {
     const row = bs.find((x) => x.id === +b.dataset.bdis);
     if (!confirm(L("¿Desechar {q} {u} de {name}? Se registra como merma.", { q: num(row.quantity), u: it.unit, name: it.name }))) return;
-    await api(`/batches/${row.id}/discard`, { method: "POST" }); toast(L("Lote desechado")); await refresh();
+    const current = await api(`/batches/${row.id}/discard`, { method: "POST" });
+    it.updated_at = current.updated_at;
+    toast(L("Lote desechado")); await refresh();
   })));
 }
 
@@ -680,7 +760,7 @@ function startScan(reload, mode = "inventory") {
     hint: mode === "shopping" ? L("Cada código escaneado se marca como comprado en la lista.") : "",
     onCode: run(async (code) => {
       let item = null;
-      try { item = await api(`/items/by-code/${encodeURIComponent(code)}`); } catch (e) { if (!/coincidencias/i.test(e.message)) throw e; }
+      try { item = await api(`/items/by-code/${encodeURIComponent(code)}`); } catch (e) { if (e.status !== 404) throw e; }
       if (!item) return unknownCode(code, reload, mode);
       if (mode === "shopping") return shoppingScan(item, reload);
       scanSheet(item, reload);
@@ -701,10 +781,13 @@ function scanSheet(item, reload, opts = {}) {
   const expiry = item.track_expiry && (!kind || kind === "in");
   const exact = measuredUnit(item.unit);
   const amount = kind === "adjust" ? num(item.quantity) : exact ? "" : kind === "in" && expiry ? num(Math.max(1, item.pack_size)) : 1;
-  const actions = { out: T("consume"), in: L("Agregar"), adjust: L("Guardar existencia") };
+  const actions = { sale: L("Registrar venta"), out: T("consume"), in: L("Agregar"), adjust: L("Guardar existencia") };
   modal(`
     <h3 style="margin-bottom:4px">${esc(item.name)} ${st.level !== "ok" ? statusPill(st) : ""} ${expiryPill(st)}</h3>
-    <div class="hint">${L("Hay")} <b>${num(item.quantity)} ${esc(item.unit)}</b>${item.min_quantity ? L(" · mínimo {q}", { q: `${num(item.min_quantity)} ${esc(item.unit)}` }) : ""}${item.code ? ` · ${esc(item.code)}` : ""}${st.next_expiry ? L(" · el más próximo vence {date}", { date: shortDate(st.next_expiry) }) : ""}</div>
+    <div class="hint">${L("Disponible")} <b>${num(st.usable_qty)} ${esc(item.unit)}</b>${item.min_quantity ? L(" · mínimo {q}", { q: `${num(item.min_quantity)} ${esc(item.unit)}` }) : ""}${item.code ? ` · ${esc(item.code)}` : ""}${st.next_expiry ? L(" · el más próximo vence {date}", { date: shortDate(st.next_expiry) }) : ""}</div>
+    ${kind === "sale" ? `<p class="hint">${L("Se descontará el producto terminado. Sus ingredientes ya se descontaron al producir.")}</p>` : ""}
+    ${opts.lot ? `<p><strong>${L("Lote")} · ${shortDate(opts.lot.expires_on)}</strong> · ${num(opts.lot.quantity)} ${esc(item.unit)}</p>` : ""}
+    ${st.expired_qty ? `<p class="hint">${L("Total físico de {total} {u}, incluidos {expired} {u} vencidos. El conteo incluye todos los lotes.", { total: num(item.quantity), expired: num(st.expired_qty), u: esc(item.unit) })}</p>` : ""}
     <div class="sheet-qty ${exact || kind ? "sheet-qty-single" : ""}">
       ${!exact && !kind ? `<button class="btn icon" type="button" data-d="-1" aria-label="${L("Menos")}">−</button>` : ""}
       <label>${L(kind === "adjust" ? "Existencia actual" : "Cantidad")} (${esc(item.unit)})
@@ -714,6 +797,7 @@ function scanSheet(item, reload, opts = {}) {
     ${expiry ? `<div class="form" style="margin-bottom:12px">
       <label>${L("Caduca (para «Agregar»)")}<input id="exp" type="date" min="${todayISO()}"></label>
       <label>${L("Lote (opcional)")}<input id="lot"></label></div>` : ""}
+    ${(!kind || kind === "out") && st.suggested_batches != null ? `<button class="btn primary" data-k="sale">${L("Registrar venta")}</button>` : ""}
     ${kind ? `<div class="actions"><button class="btn" id="cancel">${L("Cancelar")}</button><button class="btn primary" data-k="${kind}">${esc(actions[kind])}</button></div>` : `<div class="sheet-actions">
       <button class="btn" data-k="out">${esc(T("consume"))}</button>
       <button class="btn primary" data-k="in">${L("Agregar")}</button>
@@ -733,11 +817,13 @@ function scanSheet(item, reload, opts = {}) {
       $("#edit", root).onclick = () => { close(); openItemModal(item, reload); };
     }
     const buttons = $$("[data-k]", root);
-    if (kind) amt.onkeydown = (event) => { if (event.key === "Enter") buttons[0].click(); };
+    if (kind && buttons.length === 1) amt.onkeydown = (event) => { if (event.key === "Enter") buttons[0].click(); };
     buttons.forEach((b) => (b.onclick = run(async () => {
       const q = parseQuantity(amt.value);
       if (!Number.isFinite(q) || (b.dataset.k !== "adjust" && q < 0.0001)) return toast(L("Cantidad inválida"), true);
       const body = { kind: b.dataset.k, amount: q };
+      if (["adjust", "sale"].includes(body.kind)) body.expected_quantity = item.quantity;
+      if (opts.lot) body.batch_id = opts.lot.batch_id;
       if (b.dataset.k === "in" && $("#exp", root)) {
         body.expires_on = $("#exp", root).value || null;
         body.lot = $("#lot", root).value || null;
@@ -750,7 +836,7 @@ function scanSheet(item, reload, opts = {}) {
       } finally {
         buttons.forEach((button) => { button.disabled = false; });
       }
-      close(); toast(L("{name}: ahora hay {q} {u}", { name: item.name, q: num(r.quantity), u: item.unit }));
+      close(); toast(L("{name}: ahora hay {q} {u}", { name: item.name, q: num(r.status.usable_qty), u: item.unit }));
       await reload?.(); pollAlerts();
       if (!kind && keepScanning("inventory")) startScan(reload, "inventory");
     })));
@@ -761,7 +847,7 @@ async function shoppingScan(item, reload) {
   let sl = await api("/shopping");
   let line = sl.lines.find((l) => l.item_id === item.id);
   if (!line) {
-    const qty = item.status.suggested || item.pack_size || 1;
+    const qty = item.status.suggested_batches != null ? item.pack_size : item.status.suggested || item.pack_size || 1;
     sl = await api("/shopping/lines", { method: "POST", body: { item_id: item.id, quantity: qty } });
     line = sl.lines.find((l) => l.item_id === item.id);
   }
@@ -843,25 +929,27 @@ async function viewPanel(el) {
       <a class="card stat ok" href="#/inventario" style="text-decoration:none;color:inherit"><div class="n">${c.ok}<span style="font-size:15px;color:var(--muted)"> / ${d.total}</span></div><div class="l">${L("En buen nivel")}</div></a>
       <a class="card stat" href="#/compras" style="text-decoration:none;color:inherit"><div class="n">${d.shopping_pending}</div><div class="l">${L("En {list}", { list: esc(T("shopping_list").toLowerCase()) })}</div></a>
       ${c.expired || c.expiring ? `<a class="card stat ${c.expired ? "out" : "forecast"}" href="#/inventario?f=exp" style="text-decoration:none;color:inherit"><div class="n">${c.expired + c.expiring}</div><div class="l">${c.expired ? L("Con vencidos ({n})", { n: c.expired }) : L("Por vencer")}</div></a>` : ""}
-      ${d.inventory_value ? `<div class="card stat"><div class="n" style="font-size:22px">${money(d.inventory_value)}</div><div class="l">${L("Valor del inventario")}</div></div>` : ""}
+      ${d.inventory_value ? `<div class="card stat"><div class="n" style="font-size:22px">${money(d.inventory_value)}</div><div class="l">${L("Valor disponible")}</div></div>` : ""}
     </div>
     ${pushSupported() && S.cfg?.push_enabled && Notification.permission === "default" && !localStorage.getItem("push-dismissed") ? `
       <div class="card row between" style="margin-top:12px"><span>${L("¿Quieres que te avisemos en este dispositivo cuando algo se esté acabando, aunque la app esté cerrada?")}</span>
       <span class="row"><button class="btn sm" id="notif-no">${L("Ahora no")}</button><button class="btn sm primary" id="notif">${L("Activar avisos")}</button></span></div>` : ""}
     ${d.expiring.length ? `<h2>${L("Por vencer")}</h2>
-      <p class="hint" style="margin-top:-6px">${L("Lotes vencidos o que vencen en los próximos {n} días. Úsalos primero o deséchalos.", { n: S.me.workspace.expiry_warning_days })}</p>
+      <p class="hint" style="margin-top:-6px">${L("Revisa los lotes vencidos y los que vencen en los próximos {n} días. Solo puedes usar los vigentes.", { n: S.me.workspace.expiry_warning_days })}</p>
       <div class="list">${d.expiring.map((e) => `<div class="card line">
         <div class="grow"><div class="name">${esc(e.name)} <span class="pill ${e.days < 0 ? "out" : "forecast"}">${e.days < 0 ? L("Vencido") : shortDate(e.expires_on)}</span></div>
           <div class="hint">${num(e.quantity)} ${esc(e.unit)} · ${daysText(e.days)}${e.lot ? ` · lote ${esc(e.lot)}` : ""}</div></div>
-        ${e.days >= 0 ? `<button class="btn sm" data-use="${e.batch_id}" data-item="${e.item_id}" data-amount="${Math.min(1, e.quantity)}">${esc(T("consume"))} ${num(Math.min(1, e.quantity))} ${esc(e.unit)}</button>` : ""}
+        ${e.days >= 0 ? `<button class="btn sm" data-use="${e.batch_id}">${esc(T("consume"))}…</button>` : ""}
         <button class="btn sm danger" data-discard="${e.batch_id}" data-label="${esc(L("{q} {u} de {name}", { q: num(e.quantity), u: e.unit, name: e.name }))}">${L("Desechar")}</button></div>`).join("")}</div>` : ""}
-    <div class="row between"><h2>${L("Requieren atención")}</h2>${d.attention.length ? `<a class="btn sm primary" href="#/compras">${L("Ver {list} →", { list: esc(T("shopping_list").toLowerCase()) })}</a>` : ""}</div>
+    <div class="row between"><h2>${L("Requieren atención")}</h2>${d.shopping_pending ? `<a class="btn sm primary" href="#/compras">${L("Ver {list} →", { list: esc(T("shopping_list").toLowerCase()) })}</a>` : ""}</div>
     <div class="list" id="att">${d.attention.length ? d.attention.map(itemRow).join("") : d.total ? `<div class="card empty"><b>${L("Todo en orden ✓")}</b>${L("No hay nada que {verb} por ahora.", { verb: esc(T("restock").toLowerCase()) })}</div>` : `<div class="card empty"><b>${L("Aún no tienes {items}", { items: esc(T("items").toLowerCase()) })}</b>${L("Empieza agregando lo que tienes.")}<br><br><a class="btn primary" href="#/inventario">${L("Ir a {items}", { items: esc(T("items").toLowerCase()) })}</a></div>`}</div>
     ${S.alerts.length ? `<h2>${L("Avisos")}</h2><div class="card"><table><tbody>${S.alerts.slice(0, 15).map((a) => `<tr><td><span class="pill ${a.kind}">${LEVEL[a.kind] || a.kind}</span></td><td>${esc(a.message)}</td><td class="num hint">${fmtDate(a.created_at)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   bindItemRows(el, () => viewPanel(el));
   $$("[data-use]", el).forEach((b) => (b.onclick = run(async () => {
-    await api(`/items/${b.dataset.item}/movements`, { method: "POST", body: { kind: "out", amount: +b.dataset.amount, batch_id: +b.dataset.use } });
-    toast(L("Registrado")); pollAlerts(); viewPanel(el);
+    const lot = d.expiring.find((e) => e.batch_id === +b.dataset.use);
+    const item = (await api("/items")).find((it) => it.id === lot.item_id);
+    if (!item) return viewPanel(el);
+    scanSheet(item, () => viewPanel(el), { kind: "out", lot });
   })));
   $$("[data-discard]", el).forEach((b) => (b.onclick = run(async () => {
     if (!confirm(L("¿Desechar {what}? Se registra como merma.", { what: b.dataset.label }))) return;
@@ -880,8 +968,9 @@ async function viewInventory(el) {
   const p = params();
   const state = { q: "", f: p.get("f") || "", cat: "", loc: "" };
   el.innerHTML = `
-    <div class="row between"><div><h1>${esc(T("items"))}</h1><p class="sub">${L("Usa − / + al consumir o reponer; toca una fila para editarla.")}</p></div>
+    <div class="row between"><div><h1>${esc(T("items"))}</h1><p class="sub">${L("Usa − para retirar y + para agregar. Toca el nombre para editar.")}</p></div>
       <span class="row"><button class="btn" id="scan" title="${L("Escanear código de barras")}">${L("📷 Escanear")}</button><button class="btn primary" id="new">${L("+ Nuevo")}</button></span></div>
+    <div id="first-steps"></div>
     <div class="toolbar">
       <input id="q" type="search" placeholder="${L("Buscar…")}" aria-label="${L("Buscar")}">
       <select id="f" aria-label="${L("Estado")}"><option value="">${L("Todos")}</option>${["ok", "forecast", "low", "out"].map((k) => `<option value="${k}" ${state.f === k ? "selected" : ""}>${LEVEL[k]}</option>`).join("")}<option value="need" ${state.f === "need" ? "selected" : ""}>${L("Requieren atención")}</option><option value="exp" ${state.f === "exp" ? "selected" : ""}>${L("Por vencer o vencidos")}</option><option value="tracked" ${state.f === "tracked" ? "selected" : ""}>${L("Con control de caducidad")}</option></select>
@@ -904,13 +993,30 @@ async function viewInventory(el) {
     bindItemRows(listEl, reload);
     if ($("#new2", el)) $("#new2", el).onclick = () => openItemModal(null, reload);
   };
-  const reload = async () => { S.items = await api("/items"); draw(); };
+  const reload = async () => {
+    S.items = await api("/items");
+    api("/shopping").then((list) => { if (el.isConnected) setPending(list.lines.length); }).catch(() => {});
+    const bakery = S.me.workspace.profile === "reposteria";
+    const guide = $("#first-steps", el);
+    const recipe = S.items.some((i) => i.status.suggested_batches != null);
+    if (guide) guide.innerHTML = !bakery || recipe ? "" : `
+      <section class="card first-steps">
+        <h2>${L("Tu primera receta")}</h2>
+        <ol>
+          <li>${L("Agrega los ingredientes. Si compras 1 kg de harina y usas gramos, ingresa 1000 g.")}</li>
+          <li>${L("Crea el producto terminado, por ejemplo, Donas en unidades.")}</li>
+          <li>${L("En Producción, elige Donas, guarda su receta y revisa una tanda.")}</li>
+        </ol>
+        ${S.items.length >= 2 ? `<a class="btn primary" href="#/produccion">${L("Configurar receta")}</a>` : ""}
+      </section>`;
+    draw();
+  };
   $("#q", el).oninput = (e) => { state.q = e.target.value; draw(); };
   ["f", "cat", "loc"].forEach((k) => ($("#" + k, el).onchange = (e) => { state[k] = e.target.value; draw(); }));
   $("#new", el).onclick = () => openItemModal(null, reload);
   $("#scan", el).onclick = () => startScan(reload, "inventory");
   await reload();
-  $("#q", el).focus();
+  if (S.items.length && !matchMedia("(pointer: coarse)").matches) $("#q", el).focus();
 }
 
 async function viewCount(el) {
@@ -921,6 +1027,7 @@ async function viewCount(el) {
   el.innerHTML = `
     <h1>${L("Conteo rápido")}</h1>
     <p class="sub">${L("Recorre tus {locations} y anota cuánto hay de cada cosa. Lo que baje se registra como consumo para mejorar el pronóstico.", { locations: esc(T("locations").toLowerCase()) })}</p>
+    ${S.items.some((i) => i.status.expired_qty) ? `<p class="hint">${L("Cuenta también los lotes vencidos. Para retirarlos, usa Desechar.")}</p>` : ""}
     ${S.items.length ? `<form id="count-form">
       ${Object.entries(groups).sort().map(([g, items]) => `
         <div class="group-title">${esc(g)}</div>
@@ -941,7 +1048,7 @@ async function viewCount(el) {
   };
   form.onsubmit = run(async (ev) => {
     ev.preventDefault();
-    const counts = changed().map((i) => ({ item_id: +i.dataset.id, quantity: +i.value }));
+    const counts = changed().map((i) => ({ item_id: +i.dataset.id, quantity: +i.value, expected_quantity: +i.dataset.orig }));
     if (!counts.length) return toast(L("No hay cambios"));
     const r = await api("/count", { method: "POST", body: { counts } });
     toast(L("Conteo guardado ({n})", { n: r.updated })); pollAlerts(); viewCount(el);
@@ -1021,7 +1128,7 @@ async function viewHistory(el) {
   const p = params();
   const itemId = p.get("item");
   const mvs = await api("/movements" + (itemId ? `?item_id=${encodeURIComponent(itemId)}&limit=300` : "?limit=200"));
-  const KIND = { in: ["Entrada", "ok"], out: [T("consume"), "low"], adjust: ["Ajuste", "forecast"], waste: ["Merma", "out"] };
+  const KIND = { in: ["Entrada", "ok"], sale: ["Venta", "ok"], out: [T("consume"), "low"], adjust: ["Ajuste", "forecast"], waste: ["Merma", "out"] };
   el.innerHTML = `<h1>${L("Historial")}${itemId && mvs[0] ? `: ${esc(mvs[0].item_name)}` : ""}</h1>
     <p class="sub">${L("Todos los movimientos de existencias.")} ${itemId ? `<a href="#/historial">${L("Ver todos")}</a>` : ""}</p>
     ${mvs.length ? `<div class="card" style="padding:0;overflow:auto"><table>
@@ -1029,7 +1136,7 @@ async function viewHistory(el) {
       <tbody>${mvs.map((m) => `<tr><td class="hint">${fmtDate(m.created_at)}</td><td><a href="#/historial?item=${m.item_id}">${esc(m.item_name)}</a></td>
         <td><span class="pill ${KIND[m.kind][1]}">${esc(L(KIND[m.kind][0]))}</span></td>
         <td class="num">${m.delta > 0 ? "+" : ""}${num(m.delta)}</td><td class="num">${num(m.quantity_after)}</td>
-        <td class="hide-sm">${esc(m.user_name || "")}</td><td class="hide-sm hint">${esc([m.note && L(m.note), m.expires_on && L("caduca {date}", { date: shortDate(m.expires_on) }), m.lot && L("lote {lot}", { lot: m.lot })].filter(Boolean).join(" · "))}</td></tr>`).join("")}</tbody></table></div>`
+        <td class="hide-sm">${esc(m.user_name || "")}</td><td class="hide-sm hint">${esc([m.note && L(m.note).replace(/^Producción \/ Production · /, L("Producción") + " · "), m.expires_on && L("caduca {date}", { date: shortDate(m.expires_on) }), m.lot && L("lote {lot}", { lot: m.lot })].filter(Boolean).join(" · "))}</td></tr>`).join("")}</tbody></table></div>`
       : `<div class="card empty"><b>${L("Sin movimientos")}</b></div>`}`;
 }
 
@@ -1043,7 +1150,7 @@ async function viewSettings(el) {
   const chips = (list, kind) => `<div class="chips">${list.map((c) => `<span class="chip">${esc(c.name)}<button data-rn="${kind}:${c.id}" title="${L("Renombrar")}" aria-label="Renombrar ${esc(c.name)}">✎</button><button data-rm="${kind}:${c.id}" title="${L("Eliminar")}" aria-label="Eliminar ${esc(c.name)}">×</button></span>`).join("")}</div>
     <form class="row" data-add="${kind}" style="margin-top:8px"><input name="name" placeholder="${L("Agregar…")}" required style="flex:1"><button class="btn sm">${L("Agregar")}</button></form>`;
   el.innerHTML = `
-    <div class="row between"><h1>${L("Ajustes")}</h1><a class="btn sm" href="#/ayuda">📖 ${L("Manual de uso")}</a></div>
+    <div class="row between"><h1>${L("Ajustes")}</h1><div class="row"><a class="btn sm" href="#/historial">${L("Historial")}</a><a class="btn sm" href="#/ayuda">${L("Manual de uso")}</a></div></div>
     <p class="sub">${L("Adapta la app a tu forma de trabajar.")}</p>
     ${isOwner ? `
     <form class="card" id="ws-form">
@@ -1051,6 +1158,10 @@ async function viewSettings(el) {
       <div class="form">
         <label>${L("Nombre del espacio")}<input name="name" value="${esc(ws.name)}" required></label>
         <label>${L("Moneda")}<input name="currency" value="${esc(ws.currency)}" maxlength="5"></label>
+        <label>${L("Zona horaria del negocio")}<select name="time_zone">
+          <option value="">${L("Usar la del servidor")}</option>
+          ${[...new Set([ws.time_zone, Intl.DateTimeFormat().resolvedOptions().timeZone, "America/Guayaquil", "Pacific/Galapagos", "UTC", ...(Intl.supportedValuesOf?.("timeZone") || [])])].filter(Boolean).map((zone) => `<option ${zone === ws.time_zone ? "selected" : ""}>${esc(zone)}</option>`).join("")}
+        </select></label>
         <label>${L("Cada cuántos días {verb}", { verb: esc(T("restock").toLowerCase()) })}<input name="coverage_days" type="number" min="0" value="${ws.coverage_days}">
           <div class="hint">${L("La lista cubrirá lo que consumes en este periodo.")}</div></label>
         <label>${L("Días de entrega (general)")}<input name="default_lead_time_days" type="number" min="0" value="${ws.default_lead_time_days}">
@@ -1077,7 +1188,12 @@ async function viewSettings(el) {
     <div class="card" style="margin-top:14px"><h2 style="margin-top:0">${esc(T("categories"))}</h2>${chips(S.cats, "categories")}
       <h2>${esc(T("locations"))}</h2>${chips(S.locs, "locations")}</div>
     <div class="card" style="margin-top:14px"><h2 style="margin-top:0">${L("Miembros")}</h2>
-      <table><tbody>${members.map((m) => `<tr><td>${esc(m.name)}</td><td class="hint">${esc(m.email)}</td><td>${m.role === "owner" ? L("Administra") : L("Miembro")}${m.is_admin ? ` <span class="pill">${L("Servidor")}</span>` : ""}</td></tr>`).join("")}</tbody></table>
+      ${members.map((m) => `<div class="row between member">
+        <div><b>${esc(m.name)}</b> · ${m.role === "owner" ? L("Administra") : L("Miembro")}
+          ${m.is_admin ? `<span class="pill">${L("Servidor")}</span>` : ""}
+          ${m.active === false ? `<span class="pill out">${L("Acceso suspendido")}</span>` : ""}
+          <div class="hint">${esc(m.email)}</div></div>
+        ${isOwner && !m.is_admin && m.role === "member" ? `<button class="btn sm" data-access="${m.id}">${L(m.active === false ? "Reactivar" : "Suspender acceso")}</button>` : ""}</div>`).join("")}
       ${isOwner ? `<p>${L("Para invitar a alguien, comparte este código; lo usará en «Unirme»:")}</p>
         <div class="row"><span class="code">${esc(ws.join_code)}</span><button class="btn sm" id="rotate">${L("Generar otro")}</button></div>` : ""}</div>
     <div class="card" style="margin-top:14px"><h2 style="margin-top:0">${L("Importar / exportar")}</h2>
@@ -1112,7 +1228,7 @@ async function viewSettings(el) {
       const f = Object.fromEntries(new FormData(ev.target));
       const terms = {}; termKeys.forEach(([k]) => { if (f["t_" + k]?.trim()) terms[k] = f["t_" + k].trim(); });
       const r = await api("/workspace", { method: "PUT", body: {
-        name: f.name, currency: f.currency || "$", coverage_days: +f.coverage_days, default_lead_time_days: +f.default_lead_time_days,
+        name: f.name, currency: f.currency || "$", time_zone: f.time_zone || null, coverage_days: +f.coverage_days, default_lead_time_days: +f.default_lead_time_days,
         forecast_window_days: +f.forecast_window_days || 30, webhook_url: f.webhook_url || null, terms, lang: f.ws_lang,
         expiry_warning_days: f.expiry_warning_days === "" ? 3 : +f.expiry_warning_days,
         units: f.units.split(",").map((u) => u.trim()).filter(Boolean),
@@ -1128,6 +1244,14 @@ async function viewSettings(el) {
     $("#rotate", el).onclick = run(async () => { if (!confirm(L("El código anterior dejará de funcionar. ¿Continuar?"))) return; await api("/workspace/rotate-code", { method: "POST" }); await reloadMe(); viewSettings(el); });
     if ($("#test-hook", el)) $("#test-hook", el).onclick = run(async () => { await api("/workspace/test-webhook", { method: "POST" }); toast(L("Mensaje de prueba enviado")); });
   }
+  $$("[data-access]", el).forEach((button) => (button.onclick = run(async () => {
+    const member = members.find((m) => m.id === +button.dataset.access);
+    const active = member.active === false;
+    if (!confirm(L(active ? "¿Reactivar el acceso de {name}?" : "¿Suspender a {name}? Se cerrarán sus sesiones y cambiará el código de invitación. Se conserva el historial.", { name: member.name }))) return;
+    await api(`/members/${member.id}/access`, { method: "PUT", body: { active } });
+    await reloadMe();
+    await viewSettings(el);
+  })));
   $$("[data-add]", el).forEach((f) => (f.onsubmit = run(async (ev) => { ev.preventDefault(); await api(`/${f.dataset.add}`, { method: "POST", body: { name: f.name.value } }); viewSettings(el); })));
   $$("[data-rm]", el).forEach((b) => (b.onclick = run(async () => {
     const [k, id] = b.dataset.rm.split(":");
@@ -1247,10 +1371,88 @@ const SMTP_PRESETS = {
     help: "Usuario: el «login SMTP» de Brevo. Contraseña: una clave SMTP. El remitente debe estar verificado en Brevo." },
 };
 
+async function downloadBackup(path) {
+  const res = await fetch("/api/admin/" + path, { headers: { Authorization: "Bearer " + S.token, "X-Lang": LANG } });
+  if (!res.ok) throw new Error(L("Error del servidor ({code})", { code: res.status }));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = (res.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "bienabasto-copia.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+async function showSnapshots(box, state) {
+  const s = state || await api("/admin/snapshots");
+  if (!s.enabled) {
+    box.textContent = L("Respaldos automáticos desactivados");
+    return;
+  }
+  const date = (e) => new Date(e.created_at).toLocaleString(LOCALES[LANG], { dateStyle: "medium", timeStyle: "short" });
+  const labels = { daily: "Diario", manual: "Manual", restore: "Antes de restaurar" };
+  box.innerHTML = `<p class="hint">${L("Cada 24 horas mientras la app esté encendida. Se conservan los últimos {n} respaldos diarios cifrados.", { n: s.keep })}</p>
+    ${s.failed ? `<p role="alert">${L("El último respaldo falló. Revisa el espacio libre, la carpeta y la clave de recuperación.")}</p>` : ""}
+    <p role="status">${s.files.length ? L("Última copia verificada · {date}", { date: date(s.files[0]) }) : L("Aún no hay copias. Puedes crear la primera ahora.")}</p>
+    <div class="row" style="flex-wrap:wrap">
+      <button type="button" class="btn primary" id="snapshot-now">${L("Crear respaldo ahora")}</button>
+      ${s.key_ready ? `<button type="button" class="btn" id="snapshot-key">${L("Guardar clave de recuperación")}</button>` : ""}
+    </div>
+    <p class="hint">${L("Descarga una copia y guarda la clave por separado, fuera de este equipo. Para recuperar los datos en otro equipo necesitas ambas.")}</p>
+    ${s.files.length ? `<div class="row" style="flex-wrap:wrap">
+      <select id="snapshot-files" style="width:auto;max-width:100%" aria-label="${L("Respaldos guardados")}">
+        ${s.files.map((e) => `<option value="${esc(e.name)}">${date(e)} · ${L(labels[e.kind])}</option>`).join("")}
+      </select>
+      <button type="button" class="btn" id="snapshot-get">${L("Descargar copia cifrada")}</button>
+    </div>` : ""}`;
+  $("#snapshot-now", box).onclick = run(async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    try {
+      await showSnapshots(box, await api("/admin/snapshots", { method: "POST" }));
+      toast(L("Respaldo verificado"));
+    } catch (err) {
+      button.disabled = false;
+      await showSnapshots(box);
+      throw err;
+    }
+  });
+  if (s.key_ready) $("#snapshot-key", box).onclick = run(() => downloadBackup("snapshots/key"));
+  if (s.files.length) $("#snapshot-get", box).onclick = run(() => downloadBackup("snapshots/" + $("#snapshot-files", box).value));
+}
+
+function restoreFile(file, firstInstall) {
+  const submit = async (key) => {
+    toast(L("Restaurando…"));
+    const path = firstInstall ? "/setup/restore" : "/admin/restore?confirm=replace";
+    const r = await api(path, { method: "POST", raw: file, setupCode: $("#setup-code")?.value, recoveryKey: key });
+    logoutLocal();
+    toast(L("Listo: {users} usuario(s) y {items} artículo(s). Entra con tu correo y contraseña de siempre.", { users: r.users, items: r.items }));
+  };
+  if (!file.name.toLowerCase().endsWith(".bab")) return submit("");
+  modal(`<h3>${L("Clave de recuperación")}</h3>
+    <p>${L("En el equipo original puedes dejar este campo vacío. Para una copia de otro equipo, elige el archivo de clave que guardaste.")}</p>
+    <label>${L("Archivo de clave (.txt)")}<input id="key-file" type="file" accept=".txt,text/plain"></label>
+    <div class="row" style="flex-wrap:wrap;margin-top:16px">
+      <button class="btn" id="cancel">${L("Cancelar")}</button>
+      <button class="btn primary" id="restore">${L("Restaurar copia")}</button>
+    </div>`, (root, close) => {
+    $("#cancel", root).onclick = close;
+    $("#restore", root).onclick = run(async (e) => {
+      const button = e.currentTarget;
+      const selected = $("#key-file", root).files[0];
+      if (selected && selected.size > 256) throw new Error(L("Selecciona el archivo de clave correcto"));
+      const key = selected ? (await selected.text()).trim() : "";
+      if (selected && !/^[A-Za-z0-9_-]{43}=$/.test(key)) throw new Error(L("Selecciona el archivo de clave correcto"));
+      button.disabled = true;
+      try { await submit(key); close(); } finally { button.disabled = false; }
+    });
+  });
+}
+
 function renderServerUpdate(box) {
   let initialVersion;
   const messages = {
     starting: "El actualizador se está iniciando.",
+    offline: "El actualizador no responde. Pide a quien administra el servidor que revise el servicio.",
     checking: "Buscando una versión nueva…",
     updating: "Guardando una copia y actualizando. La app volverá en unos momentos.",
     updated: "Actualización completada.",
@@ -1269,6 +1471,12 @@ function renderServerUpdate(box) {
     }
     if (initialVersion && initialVersion !== state.current) return location.reload();
     initialVersion = state.current;
+    if (state.local) {
+      box.innerHTML = `<p>${L("Versión instalada: {version}", { version: esc(state.current) })}</p>
+        <p class="hint">${L("Para actualizar BienAbasto Local, cierra la app y abre la nueva versión en este mismo equipo y usuario. Tus datos se guardan por separado.")}</p>
+        <a class="btn" href="https://github.com/isaacmateosv/bienabasto/releases/latest" target="_blank" rel="noopener noreferrer">${L("Ver versión disponible")}</a>`;
+      return;
+    }
     const busy = state.pending || ["checking", "updating"].includes(state.phase);
     const message = !state.enabled ? "El actualizador del servidor no está conectado"
       : messages[state.phase] || (state.available ? "Hay una actualización disponible." : "Ya tienes la versión más reciente.");
@@ -1285,12 +1493,13 @@ function renderServerUpdate(box) {
       if (action === "apply" && !confirm(L("¿Actualizar BienAbasto? La app dejará de responder brevemente mientras se reinicia."))) return;
       button.disabled = true;
       try {
-        await api(`/admin/update/${action}`, { method: "POST" });
+        const target = action === "apply" ? "?version=" + encodeURIComponent(state.latest) : "";
+        await api(`/admin/update/${action}${target}`, { method: "POST" });
       } finally {
         await refresh();
       }
     })));
-    if (busy) setTimeout(refresh, 3000);
+    if (busy || state.phase === "offline") setTimeout(refresh, state.phase === "offline" ? 15000 : 3000);
   };
   refresh();
 }
@@ -1333,13 +1542,16 @@ async function renderServerSettings(box, onChange) {
         ${s.has_password && !locked("smtp_password") ? `<button type="button" class="btn sm danger" id="smtp-clear">${L("Borrar contraseña")}</button><span class="grow"></span>` : ""}
         <button type="button" class="btn" id="smtp-test">${L("Enviar correo de prueba")}</button>
       </div>
-      <h3>${L("Copias de seguridad y migración")}</h3>
+      <h3>${L("Respaldos automáticos")}</h3>
+      <div id="snapshots">${L("Consultando respaldos…")}</div>
+      <h3>${L("Restaurar o exportar datos")}</h3>
+      <p><strong>${L("La exportación JSON contiene datos privados y claves sin cifrar. Guárdala en un lugar seguro.")}</strong></p>
       <p class="hint" style="margin-top:-6px">${L("La copia lleva todos los datos del servidor: espacios, cuentas, artículos, historial, lotes, compras y estos ajustes. Sirve de respaldo y para mudarte a otro servidor: descárgala aquí y súbela en el nuevo, en su primera pantalla o en esta tarjeta.")}</p>
       <div class="row" style="flex-wrap:wrap">
-        <button type="button" class="btn" id="backup-dl">⬇ ${L("Descargar copia")}</button>
-        <label class="btn danger">⬆ ${L("Restaurar desde un archivo…")}<input type="file" id="backup-up" accept=".json,.db,.sqlite,application/json" hidden></label>
+        <button type="button" class="btn" id="backup-dl">⬇ ${L("Exportar JSON sin cifrar")}</button>
+        <label class="btn danger">⬆ ${L("Restaurar desde un archivo…")}<input type="file" id="backup-up" accept=".bab,.json,.db,.sqlite,application/json" hidden></label>
       </div>
-      <p class="hint">${L("Restaurar reemplaza todos los datos de este servidor. Acepta una copia (.json) o una base de datos de BienAbasto (.db); la de la versión sin Docker está en backend/data/bienabasto.db.")}</p>
+      <p class="hint">${L("Restaurar reemplaza todos los datos de este servidor. Puedes usar un archivo .bab, .json o .db.")}</p>
       <h3>${L("Acceso")}</h3>
       <div class="form">
         <label class="full">${L("Dirección pública")}
@@ -1389,25 +1601,14 @@ async function renderServerSettings(box, onChange) {
       toast(L("Correo de prueba enviado a {email}. Si llegó, guarda los ajustes.", { email: r.sent_to }));
     } finally { e.target.disabled = false; e.target.textContent = L("Enviar correo de prueba"); }
   });
-  $("#backup-dl", box).onclick = run(async () => {
-    const res = await fetch("/api/admin/backup", { headers: { Authorization: "Bearer " + S.token, "X-Lang": LANG } });
-    if (!res.ok) throw new Error(L("Error del servidor ({code})", { code: res.status }));
-    const name = (res.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "bienabasto-copia.json";
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(await res.blob()); a.download = name; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    toast(L("Copia descargada"));
-  });
+  $("#backup-dl", box).onclick = run(() => downloadBackup("backup"));
+  run(() => showSnapshots($("#snapshots", box)))();
   $("#backup-up", box).onchange = run(async (e) => {
     const file = e.target.files[0]; e.target.value = ""; if (!file) return;
     const word = L("REEMPLAZAR");
     const typed = prompt(L("Esto borra TODOS los datos de este servidor y los reemplaza por los de «{file}». No se puede deshacer; descarga antes una copia si la necesitas.\n\nEscribe {word} para continuar:", { file: file.name, word }));
     if ((typed || "").trim().toUpperCase() !== word) return toast(L("Restauración cancelada"));
-    toast(L("Restaurando…"));
-    const r = await api("/admin/restore?confirm=replace", { method: "POST", raw: file });
-    S.token = null; S.me = null; localStorage.removeItem("token"); S.cfg = null;
-    await renderAuth("login");
-    toast(L("Listo: {users} usuario(s) y {items} artículo(s). Entra con tu correo y contraseña de siempre.", { users: r.users, items: r.items }));
+    return restoreFile(file, false);
   });
   if ($("#smtp-clear", box)) $("#smtp-clear", box).onclick = run(async () => {
     if (!confirm(L("¿Borrar la contraseña del correo? Dejarán de enviarse correos hasta que pongas otra."))) return;
@@ -1431,7 +1632,7 @@ async function renderMyNotifications(box) {
     : `<button class="btn sm primary" id="push-on">${L("Activar en este dispositivo")}</button>`;
   box.innerHTML = `<h2 style="margin-top:0">${L("Mis notificaciones")}</h2>
     <p class="hint" style="margin-top:-4px">${L("Te avisamos cuando algo llega al mínimo, se agota o se va a acabar antes de tu próxima compra.")}</p>
-    <table><tbody>
+    <table class="notification-options"><tbody>
       <tr><td><b>${L("Push")}</b><div class="hint">${L("Llegan al celular o la computadora aunque la app esté cerrada.")}</div></td><td class="num">${pushHtml}</td></tr>
       <tr><td><b>${L("Correo")}</b><div class="hint">${esc(S.me.user.email)}</div></td><td class="num">${cfg.smtp_enabled
         ? `<label class="row" style="justify-content:flex-end;color:var(--text)"><input type="checkbox" id="email-on" ${S.me.user.email_alerts ? "checked" : ""}> ${L("Recibir avisos")}</label>`
@@ -1586,7 +1787,10 @@ async function boot() {
     }
     if (!S.cfg) S.cfg = await api("/config");
     S.pushOn = !!(await pushSubscription().catch(() => null));
-  } catch (e) { return; }
+  } catch (e) {
+    if (S.token) connectionError(e);
+    return;
+  }
   await pollAlerts(false);
   try { S.pending = (await api("/dashboard")).shopping_pending; } catch (e) { /* noop */ }
   shell();

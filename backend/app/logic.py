@@ -20,13 +20,15 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from fastapi import HTTPException
 from sqlalchemy import update
 from sqlmodel import Session, select
 
 from . import i18n
 from .i18n import t
-from .models import Alert, Batch, Item, Movement, ShoppingLine, ShoppingList, Workspace, now, utc
+from .models import Alert, Batch, Item, Movement, Recipe, ShoppingLine, ShoppingList, Workspace, now, utc
 
 EPS = 1e-9
 
@@ -46,10 +48,22 @@ class Status:
     expiring_qty: float = 0
     next_expiry: Optional[str] = None  # fecha ISO del lote vigente que vence antes
     usable_qty: float = 0
+    # None indica compra. Cero indica un producto con receta y existencias suficientes.
+    suggested_batches: Optional[int] = None
 
 
-def today() -> date:
-    return date.today()
+def time_zone(name: Optional[str]) -> Optional[str]:
+    if not name:
+        return None
+    try:
+        ZoneInfo(name)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise HTTPException(400, "Zona horaria inválida")
+    return name
+
+
+def today(ws: Workspace) -> date:
+    return now().astimezone(ZoneInfo(ws.time_zone)).date() if ws.time_zone else date.today()
 
 
 def fmt(x: float) -> str:
@@ -72,8 +86,8 @@ def suggest_qty(quantity: float, minimum: float, target: float, pack: float) -> 
     pack = pack if pack and pack > 0 else 1
     needed = max(target - quantity, 0)
     packs = max(math.floor(needed / pack + 0.5), 1)
-    while quantity + packs * pack <= minimum:
-        packs += 1
+    if quantity + packs * pack <= minimum:
+        packs = math.floor((minimum - quantity) / pack) + 1
     return round(packs * pack, 4)
 
 
@@ -94,7 +108,7 @@ def consumption_rates(db: Session, ws: Workspace, item_ids: Optional[List[int]] 
     totals: Dict[int, float] = {}
     first: Dict[int, datetime] = {}
     for m in db.exec(q):
-        if m.kind == "out":
+        if m.kind in ("out", "sale"):
             totals[m.item_id] = totals.get(m.item_id, 0) + abs(m.delta)
         created = utc(m.created_at)
         if m.item_id not in first or created < first[m.item_id]:
@@ -113,7 +127,7 @@ def expiry_info(db: Session, ws: Workspace, items: List[Item]) -> Dict[int, dict
     tracked = [i.id for i in items if i.track_expiry]
     if not tracked:
         return {}
-    t = today()
+    t = today(ws)
     warn = t + timedelta(days=max(ws.expiry_warning_days or 0, 0))
     info: Dict[int, dict] = {}
     for b in db.exec(select(Batch).where(Batch.item_id.in_(tracked), Batch.quantity > EPS)):
@@ -164,7 +178,19 @@ def evaluate(item: Item, ws: Workspace, rate: float, exp: Optional[dict] = None)
 def statuses(db: Session, ws: Workspace, items: List[Item]) -> Dict[int, Status]:
     rates = consumption_rates(db, ws, [i.id for i in items])
     exp = expiry_info(db, ws, items)
-    return {i.id: evaluate(i, ws, rates.get(i.id, 0.0), exp.get(i.id)) for i in items}
+    result = {i.id: evaluate(i, ws, rates.get(i.id, 0.0), exp.get(i.id)) for i in items}
+    outputs = {i.id: i for i in items}
+    for recipe in db.exec(select(Recipe).where(Recipe.workspace_id == ws.id, Recipe.output_id.in_(list(result)))):
+        st, product = result[recipe.output_id], outputs[recipe.output_id]
+        st.suggested_batches = 0
+        if st.needs_restock:
+            lead = product.lead_time_days if product.lead_time_days is not None else ws.default_lead_time_days
+            target = max(product.target_quantity or product.min_quantity * 2,
+                         rates.get(product.id, 0.0) * (lead + ws.coverage_days))
+            # El rendimiento de una tanda y el tamaño de un paquete de compra pueden ser distintos.
+            missing = round(target - st.usable_qty, 4)
+            st.suggested_batches = max(1, math.ceil(round(missing / recipe.output_quantity, 8)))
+    return result
 
 
 # ---------- Lotes ----------
@@ -201,7 +227,7 @@ def reconcile_batches(db: Session, item: Item) -> None:
 
 
 def _apply_batches(db: Session, item: Item, delta: float, expires_on: Optional[date],
-                   lot: Optional[str], batch_id: Optional[int], usable_only: bool) -> None:
+                   lot: Optional[str], batch_id: Optional[int], usable_only: bool, ws: Workspace) -> None:
     reconcile_batches(db, item)
     db.flush()
     if delta > EPS:
@@ -210,9 +236,12 @@ def _apply_batches(db: Session, item: Item, delta: float, expires_on: Optional[d
     elif delta < -EPS:
         bs = item_batches(db, item)
         if usable_only:
-            bs = [b for b in bs if b.expires_on is None or b.expires_on >= today()]
+            cutoff = today(ws)
+            bs = [b for b in bs if b.expires_on is None or b.expires_on >= cutoff]
         if batch_id:
-            bs.sort(key=lambda b: b.id != batch_id)  # el lote indicado primero, luego FEFO
+            bs = [b for b in bs if b.id == batch_id]
+        if sum(b.quantity for b in bs) + EPS < -delta:
+            raise HTTPException(409, "No hay suficiente cantidad disponible. Revisa los lotes y las fechas de caducidad")
         _take(db, bs, -delta)
 
 
@@ -231,7 +260,7 @@ def apply_movement(db: Session, ws: Workspace, item: Item, kind: str, amount: fl
                    user_id: Optional[int] = None, note: Optional[str] = None,
                    expires_on: Optional[date] = None, lot: Optional[str] = None,
                    batch_id: Optional[int] = None, *, commit: bool = True, usable_only: bool = False) -> Movement:
-    """kind=in/out/waste suman/restan `amount`; kind=adjust fija la existencia a `amount`.
+    """kind=in/out/sale/waste suman/restan `amount`; kind=adjust fija la existencia a `amount`.
 
     Un conteo (adjust) que baja la existencia se registra como consumo ("out"),
     así el pronóstico aprende aunque el usuario sólo cuente lo que queda.
@@ -240,6 +269,10 @@ def apply_movement(db: Session, ws: Workspace, item: Item, kind: str, amount: fl
     if commit:
         lock_stock(db, [item.id])
         db.refresh(item)
+    if not math.isfinite(amount) or amount < 0 or round(amount, 4) != amount or (kind != "adjust" and amount == 0):
+        raise HTTPException(400, "Cantidad inválida")
+    if kind in ("out", "sale"):
+        usable_only = True
     if kind == "adjust":
         delta = amount - item.quantity
         if delta < 0:
@@ -248,14 +281,15 @@ def apply_movement(db: Session, ws: Workspace, item: Item, kind: str, amount: fl
     elif kind == "in":
         delta = abs(amount)
         new_q = item.quantity + delta
-    elif kind in ("out", "waste"):
+    elif kind in ("out", "sale", "waste"):
         delta = -abs(amount)
+        if amount > item.quantity + EPS:
+            raise HTTPException(409, "No hay suficiente cantidad disponible. Revisa las existencias")
         new_q = max(item.quantity + delta, 0)
-        delta = new_q - item.quantity
     else:
         raise ValueError("kind inválido")
     if item.track_expiry:
-        _apply_batches(db, item, delta, expires_on, lot, batch_id, usable_only)
+        _apply_batches(db, item, delta, expires_on, lot, batch_id, usable_only, ws)
     item.quantity = round(new_q, 4)
     item.updated_at = now()
     mv = Movement(workspace_id=ws.id, item_id=item.id, user_id=user_id, kind=kind,
@@ -271,7 +305,7 @@ def apply_movement(db: Session, ws: Workspace, item: Item, kind: str, amount: fl
 
 def expiring_batches(db: Session, ws: Workspace) -> List[dict]:
     """Lotes vencidos o por vencer (para el panel), del más urgente al menos."""
-    t = today()
+    t = today(ws)
     warn = t + timedelta(days=max(ws.expiry_warning_days or 0, 0))
     rows = db.exec(select(Batch, Item).where(
         Batch.workspace_id == ws.id, Batch.item_id == Item.id, Item.active == True,  # noqa: E712
@@ -318,6 +352,11 @@ def sync_list(db: Session, ws: Workspace, *, commit: bool = True) -> ShoppingLis
     item_map = {i.id: i for i in items}
     for iid, s in st.items():
         line = by_item.get(iid)
+        if s.suggested_batches is not None:
+            # Mantén las compras solicitadas expresamente por el usuario.
+            if line and line.source == "auto" and not line.checked and not line.edited:
+                db.delete(line)
+            continue
         if s.needs_restock:
             if line is None:
                 db.add(ShoppingLine(list_id=sl.id, item_id=iid, quantity=s.suggested,
@@ -343,24 +382,25 @@ def complete_list(db: Session, ws: Workspace, user_id: Optional[int]) -> Shoppin
     sl = open_list(db, ws)
     lines = db.exec(select(ShoppingLine).where(ShoppingLine.list_id == sl.id)).all()
     pending = []
+    lock_stock(db, [line.item_id for line in lines if line.checked and line.item_id])
     for l in lines:
         if l.checked:
             if l.item_id:
                 item = db.get(Item, l.item_id)
                 if item:
                     apply_movement(db, ws, item, "in", l.quantity, user_id, note="Compra",
-                                   expires_on=l.expires_on)
+                                   expires_on=l.expires_on, commit=False)
         else:
             pending.append(l)
     sl.status, sl.completed_at = "done", now()
     db.add(sl)
-    db.commit()
-    new = open_list(db, ws)
+    db.flush()
+    new = open_list(db, ws, commit=False)
     for l in pending:
         l.list_id = new.id
         db.add(l)
+    sync_list(db, ws, commit=False)
     db.commit()
-    sync_list(db, ws)
     refresh_alerts(db, ws)
     return new
 
@@ -376,15 +416,17 @@ FAMILIES = {
 KIND_FAMILY = {k: f for f, ks in FAMILIES.items() for k in ks}
 
 
-def _alert_message(item: Item, s: Status, kind: str) -> str:
+def _alert_message(item: Item, s: Status, kind: str, ws: Workspace) -> str:
     if kind == "expired":
         return t("{name}: {q} {u} vencido. Revisa y desecha si corresponde", name=item.name, q=fmt(s.expired_qty), u=item.unit)
     if kind == "expiring":
         d = date.fromisoformat(s.next_expiry)
-        days = (d - today()).days
+        days = (d - today(ws)).days
         when = t("hoy") if days == 0 else t("mañana") if days == 1 else t("en {n} días", n=days)
         return t("{name}: {q} {u} vence {when} ({date})", name=item.name, q=fmt(s.expiring_qty), u=item.unit,
                  when=when, date=fmt_date(d))
+    if s.suggested_batches:
+        return t("{name}: {reason}. Tandas sugeridas: {n}", name=item.name, reason=s.reason, n=s.suggested_batches)
     return t("{name}: {reason}. Sugerido: {q} {u}", name=item.name, reason=s.reason, q=fmt(s.suggested), u=item.unit)
 
 
@@ -396,7 +438,7 @@ def localized_messages(db: Session, ws: Workspace, alerts: List[Alert]) -> Dict[
     out = {}
     for a in alerts:
         item, s = items.get(a.item_id), st.get(a.item_id)
-        out[a.id] = _alert_message(item, s, a.kind) if item and s and (
+        out[a.id] = _alert_message(item, s, a.kind, ws) if item and s and (
             a.kind in ("expired", "expiring") and s.expiry_level == a.kind or a.kind == s.level) else a.message
     return out
 
@@ -423,7 +465,7 @@ def refresh_alerts(db: Session, ws: Workspace) -> List[Alert]:
             rank = FAMILIES[fam]
             if cur and cur.kind == level:
                 # Ya avisado: sólo se actualiza el texto (cantidad sugerida, días, etc.)
-                msg = _alert_message(item, s, level)
+                msg = _alert_message(item, s, level, ws)
                 if cur.message != msg:
                     cur.message = msg
                     db.add(cur)
@@ -433,7 +475,7 @@ def refresh_alerts(db: Session, ws: Workspace) -> List[Alert]:
                 cur.resolved_at = now()
                 db.add(cur)
             # Si mejoró (p. ej. agotado -> bajo mínimo) se actualiza el aviso sin notificar
-            a = Alert(workspace_id=ws.id, item_id=item.id, kind=level, message=_alert_message(item, s, level),
+            a = Alert(workspace_id=ws.id, item_id=item.id, kind=level, message=_alert_message(item, s, level, ws),
                       seen=not worse and bool(cur and cur.seen))
             db.add(a)
             if worse:

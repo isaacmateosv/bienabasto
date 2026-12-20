@@ -10,11 +10,12 @@ services:
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     ports:
-      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8000}:8000"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
     environment:
       APP_URL: ${APP_URL:-}
       TZ: ${TZ:-UTC}
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-}
+      SETUP_CODE: ${SETUP_CODE:-}
       SESSION_DAYS: ${SESSION_DAYS:-30}
       DEVICE_SESSION_DAYS: ${DEVICE_SESSION_DAYS:-365}
       ALERT_CHECK_MINUTES: ${ALERT_CHECK_MINUTES:-60}
@@ -29,6 +30,7 @@ services:
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-*}
     volumes:
       - app_data:/data
+      - ${BACKUP_STORAGE:-backups}:/backups
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
@@ -36,3 +38,4 @@ services:
 
 volumes:
   app_data:
+  backups:

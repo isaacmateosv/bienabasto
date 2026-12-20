@@ -8,6 +8,7 @@ struct ItemStatus: Decodable {
     let suggested: Double
     let expiryLevel: String?     // none | expiring | expired
     let nextExpiry: String?
+    let usableQty: Double?
 }
 
 struct Item: Decodable, Identifiable {
@@ -158,5 +159,5 @@ enum AppInfo {
 }
 
 func fmtQty(_ x: Double) -> String {
-    x.rounded() == x ? String(Int(x)) : String(format: "%g", x)
+    x.formatted(.number.precision(.fractionLength(0...4)).grouping(.never))
 }

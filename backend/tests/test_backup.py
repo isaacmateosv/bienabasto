@@ -5,14 +5,13 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
+import pytest
 from sqlmodel import Session, select
 
 from app.db import engine
 from app.models import Item, User
 from tests.test_features import client, register
 from tests.test_server_settings import make_admin
-
-DB_PATH = os.environ["DATABASE_URL"].split("///", 1)[1]
 
 
 def admin_client(email):
@@ -44,9 +43,10 @@ def test_backup_roundtrip_replaces_everything():
     assert client().post("/api/auth/login", json={"email": "bk-admin@x.com", "password": "secreto12"}).status_code == 200
 
 
+@pytest.mark.skipif(engine.dialect.name != "sqlite", reason="Requiere el archivo SQLite de la instalación")
 def test_restore_directly_from_sqlite_file():
     c = admin_client("bk-sqlite@x.com")
-    data = Path(DB_PATH).read_bytes()
+    data = Path(engine.url.database).read_bytes()
     r = c.post("/api/admin/restore?confirm=replace", content=data)
     assert r.status_code == 200, r.text
     assert client().post("/api/auth/login", json={"email": "bk-sqlite@x.com", "password": "secreto12"}).status_code == 200
@@ -88,3 +88,23 @@ def test_rejects_other_files_and_first_install_route_needs_empty_server():
     assert r.status_code == 400 and "BienAbasto" in r.json()["detail"]
     assert client().get("/api/config").json()["can_restore"] is False
     assert client().post("/api/setup/restore", content=b"{}").status_code == 403
+
+
+def test_setup_restore_checks_again_before_replacing_data():
+    from app import backup
+
+    c = admin_client("bk-setup@x.com")
+    tables = c.get("/api/admin/backup").json()["tables"]
+    c.post("/api/items", json={"name": "Pan", "quantity": 4})
+    # Simula una copia ya validada mientras otra persona termina el primer registro.
+    with pytest.raises(backup.AlreadyInitialized):
+        backup.restore(tables, empty_only=True)
+    assert c.get("/api/items").json()[0]["quantity"] == 4
+
+
+def test_damaged_backup_keeps_existing_data():
+    c = admin_client("bk-malformed@x.com")
+    doc = c.get("/api/admin/backup").json()
+    doc["tables"]["user"][0]["created_at"] = "fecha inválida"
+    assert c.post("/api/admin/restore?confirm=replace", json=doc).status_code == 400
+    assert c.get("/api/me").status_code == 200

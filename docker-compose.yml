@@ -14,6 +14,7 @@ x-app-env: &app-env
   APP_URL: ${APP_URL:-}
   TZ: ${TZ:-UTC}
   ALLOW_SIGNUP: ${ALLOW_SIGNUP:-}
+  SETUP_CODE: ${SETUP_CODE:-}
   SESSION_DAYS: ${SESSION_DAYS:-30}
   DEVICE_SESSION_DAYS: ${DEVICE_SESSION_DAYS:-365}
   ALERT_CHECK_MINUTES: ${ALERT_CHECK_MINUTES:-60}
@@ -46,10 +47,14 @@ services:
     <<: *hardening
     ports:
       # En un servidor público usa APP_BIND=127.0.0.1 para que sólo se entre por Caddy/túnel
-      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8000}:8000"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
     environment:
       <<: *app-env
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-bienabasto}:${POSTGRES_PASSWORD:-bienabasto}@db:5432/${POSTGRES_DB:-bienabasto}
+      BACKUP_DIR: /backups
+    volumes:
+      - backup_keys:/data
+      - ${BACKUP_STORAGE:-backups}:/backups
     depends_on:
       db:
         condition: service_healthy
@@ -106,5 +111,7 @@ services:
 
 volumes:
   db_data:
+  backup_keys:
+  backups:
   caddy_data:
   caddy_config:

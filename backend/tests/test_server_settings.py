@@ -49,6 +49,9 @@ def test_update_requests_require_server_admin_and_allow_only_known_actions(monke
         "enabled": True, "current": "0.1.4", "latest": "0.1.5", "phase": "ready", "available": True, "pending": False,
     }
     assert c.post("/api/admin/update/custom").status_code == 422
+    assert c.post("/api/admin/update/apply?version=0.1.3").status_code == 409
+    assert not list(requests.iterdir())
+    assert c.post("/api/admin/update/apply?version=0.1.5").status_code == 202
     assert c.post("/api/admin/update/apply", json={"image": "example.com/untrusted"}).status_code == 202
     assert c.post("/api/admin/update/apply").status_code == 202
     assert [entry.name for entry in requests.iterdir()] == ["apply"]

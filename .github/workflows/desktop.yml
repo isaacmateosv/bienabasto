@@ -75,14 +75,58 @@ jobs:
           path: desktop/windows/dist/*
           if-no-files-found: error
 
+  local:
+    name: BienAbasto Local (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, platform: macOS-arm64}
+          - {runner: macos-15-intel, platform: macOS-x64}
+          - {runner: windows-latest, platform: Windows-x64}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Empaqueta el servidor local y la interfaz
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r backend/requirements.txt 'pyinstaller>=6.12,<7' tzdata
+          python -c 'import tkinter, tomllib; print(tomllib.load(open("backend/pyproject.toml","rb"))["project"]["version"])' > VERSION
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then test "v$(cat VERSION)" = "$GITHUB_REF_NAME"; fi
+          python -m PyInstaller --noconfirm --windowed --name 'BienAbasto Local' \
+            --paths backend --collect-all tzdata --collect-submodules uvicorn \
+            --add-data "frontend:frontend" --add-data "VERSION:." backend/scripts/local_app.py
+      - name: Prueba el ejecutable y empaqueta la app para macOS
+        if: runner.os == 'macOS'
+        run: |
+          "dist/BienAbasto Local.app/Contents/MacOS/BienAbasto Local" --self-test || { cat local-test-error.log; exit 1; }
+          ditto -c -k --keepParent "dist/BienAbasto Local.app" "BienAbasto-Local-${{ matrix.platform }}.zip"
+      - name: Prueba el ejecutable y empaqueta la app para Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath "dist\BienAbasto Local\BienAbasto Local.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { Get-Content local-test-error.log; throw "Falló la prueba de BienAbasto Local" }
+          Compress-Archive -Path "dist\BienAbasto Local" -DestinationPath "BienAbasto-Local-${{ matrix.platform }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-${{ matrix.platform }}
+          path: BienAbasto-Local-*.zip
+          if-no-files-found: error
+
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, windows]
+    needs: [macos, windows, local]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -91,3 +135,4 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          body_path: docs/release.md

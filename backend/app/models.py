@@ -46,6 +46,7 @@ class Workspace(SQLModel, table=True):
     # URL opcional que recibe un POST JSON por cada aviso (Slack, Discord, ntfy, n8n...)
     webhook_url: Optional[str] = None
     currency: str = "$"
+    time_zone: Optional[str] = None  # Zona IANA del negocio. Sin configurar usa la fecha del servidor.
     lang: str = "es"  # idioma del espacio (webhook y valores por defecto)
     # Campos propios del espacio: [{"key","label","type","options","show_in_list"}]
     # type: text | number | date | select | bool
@@ -64,6 +65,7 @@ class User(SQLModel, table=True):
     role: str = "member"  # owner | member  (dentro de su espacio)
     # Administra el servidor (correo, dirección pública, registro). El primer usuario lo es.
     is_admin: bool = False
+    active: bool = True
     lang: str = "es"  # idioma de la interfaz, correos y notificaciones (es | en)
     # Recibir avisos por correo (sólo si el servidor tiene SMTP configurado)
     email_alerts: bool = True

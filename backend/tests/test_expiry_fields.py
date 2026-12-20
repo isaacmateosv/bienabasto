@@ -190,7 +190,9 @@ def test_enable_tracking_on_existing_stock():
     st = [i for i in c.get("/api/items").json() if i["id"] == it["id"]][0]["status"]
     assert st["expiry_level"] == "expiring"
     # Desactivar el control borra los lotes pero conserva la existencia
-    c.put(f"/api/items/{it['id']}", json={**it, "track_expiry": False})
+    # Guardar la versión vigente de la ficha, sin pisar cambios de otros dispositivos.
+    fresh = next(i for i in c.get("/api/items").json() if i["id"] == it["id"])
+    assert c.put(f"/api/items/{it['id']}", json={**fresh, "track_expiry": False}).status_code == 200
     assert c.get(f"/api/items/{it['id']}/batches").json() == []
     assert [i for i in c.get("/api/items").json() if i["id"] == it["id"]][0]["quantity"] == 5
 

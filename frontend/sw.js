@@ -1,5 +1,5 @@
 /* Service worker: notificaciones push y caché básica para abrir la app sin conexión. */
-const CACHE = "bienabasto-v3";
+const CACHE = "bienabasto-v4";
 const SHELL = ["/", "/static/app.js", "/static/i18n.js", "/static/scanner.js", "/static/styles.css", "/static/icon.svg", "/static/manifest.json"];
 
 self.addEventListener("install", (e) => {
@@ -7,7 +7,7 @@ self.addEventListener("install", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("bienabasto-") && k !== CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -20,7 +20,11 @@ self.addEventListener("fetch", (e) => {
     fetch(e.request).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
       return res;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match("/")))
+    }).catch(async () => {
+      const cache = await caches.open(CACHE);
+      const match = await cache.match(e.request, { ignoreSearch: true });
+      return match || (e.request.mode === "navigate" ? cache.match("/") : Response.error());
+    })
   );
 });
 

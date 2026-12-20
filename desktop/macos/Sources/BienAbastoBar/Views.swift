@@ -77,7 +77,7 @@ struct MenuContent: View {
         if let items = model.dashboard?.attention, !items.isEmpty {
             Section(L("Requieren atención")) {
                 ForEach(items.prefix(10)) { it in
-                    Button("\(icon(it.status.level))  \(it.name) — \(fmtQty(it.quantity)) \(it.unit)") {
+                    Button("\(icon(it.status.level))  \(it.name) — \(fmtQty(it.status.usableQty ?? it.quantity)) \(it.unit)") {
                         model.open("/#/inventario?f=need")
                     }
                 }
@@ -91,8 +91,8 @@ struct MenuContent: View {
             Section(L("Por vencer")) {
                 ForEach(batches.prefix(8)) { b in
                     Menu("\(b.days < 0 ? "⛔️" : "⏳")  \(b.name) — \(fmtQty(b.quantity)) \(b.unit), \(daysText(b.days))") {
-                        if b.days >= 0 {
-                            Button("\(model.term("consume")) 1") { Task { await model.consumeOne(b) } }
+                        if b.days >= 0 && b.quantity >= 1 && ["unid.", "unid", "pz", "pcs", "unidad", "unit"].contains(b.unit.lowercased()) {
+                            Button("\(model.term("consume")) 1 \(b.unit)") { Task { await model.consumeOne(b) } }
                         }
                         Button(L("Ver en el panel")) { model.open("/#/panel") }
                     }

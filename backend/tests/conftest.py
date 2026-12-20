@@ -1,8 +1,19 @@
 import os
 import tempfile
 
+os.environ.pop("BACKUP_DIR", None)
+os.environ.pop("BACKUP_KEY_FILE", None)
+os.environ.pop("SETUP_CODE", None)
+
 # Base de datos temporal, antes de importar la app
-os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
+test_pg = os.getenv("BIENABASTO_TEST_POSTGRES")
+if test_pg:
+    from sqlalchemy.engine import make_url
+
+    url = make_url(test_pg)
+    if url.get_backend_name() != "postgresql" or not (url.database or "").endswith("_test"):
+        raise RuntimeError("Usa una base PostgreSQL desechable cuyo nombre termine en _test")
+os.environ["DATABASE_URL"] = test_pg or f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ.setdefault("ALERT_CHECK_MINUTES", "600")
 
 import pytest  # noqa: E402

@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # ---------- 2) Imagen final: sólo lo necesario para ejecutar ----------
 FROM python:${PYTHON_VERSION}-slim AS runtime
 
-ARG VERSION=dev
+ARG VERSION=0.2.0
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="BienAbasto" \
       org.opencontainers.image.description="Inventario y lista de compras automática, agnóstico al giro de negocio" \
@@ -29,6 +29,8 @@ ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
     APP_VERSION="${VERSION}" \
     FRONTEND_DIR=/app/frontend \
+    BACKUP_DIR=/data/backups \
+    BACKUP_KEY_FILE=/data/recovery.key \
     DATABASE_URL=sqlite:////data/bienabasto.db \
     TZ=UTC
 
@@ -37,7 +39,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends tzdata \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin app \
- && mkdir -p /data && chown app /data
+ && mkdir -p /data /backups && chown app /data /backups
 
 COPY --from=deps /opt/venv /opt/venv
 COPY backend/app /app/backend/app

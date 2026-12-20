@@ -212,7 +212,7 @@ public sealed class TrayContext : ApplicationContext
                 foreach (var it in att.Take(10))
                 {
                     string dot = it.Status.Level switch { "out" => "🔴", "low" => "🟠", _ => "🟡" };
-                    _menu.Items.Add(Item($"{dot}  {it.Name} — {Fmt.Qty(it.Quantity)} {it.Unit}", () => Open("/#/inventario?f=need")));
+                    _menu.Items.Add(Item($"{dot}  {it.Name} — {Fmt.Qty(it.Status.UsableQty ?? it.Quantity)} {it.Unit}", () => Open("/#/inventario?f=need")));
                 }
                 if (att.Count > 10) _menu.Items.Add(Item(L("y {n} más…", ("n", att.Count - 10)), () => Open("/#/inventario?f=need")));
             }
@@ -224,8 +224,8 @@ public sealed class TrayContext : ApplicationContext
                 foreach (var b in exp.Take(8))
                 {
                     var sub = Item($"{(b.Days < 0 ? "⛔" : "⏳")}  {b.Name} — {Fmt.Qty(b.Quantity)} {b.Unit}, {Fmt.Days(b.Days)}");
-                    if (b.Days >= 0)
-                        sub.DropDownItems.Add(Item($"{Term("consume")} 1", () => _ = ConsumeOneAsync(b)));
+                    if (b.Days >= 0 && b.Quantity >= 1 && b.Unit.ToLowerInvariant() is "unid." or "unid" or "pz" or "pcs" or "unidad" or "unit")
+                        sub.DropDownItems.Add(Item($"{Term("consume")} 1 {b.Unit}", () => _ = ConsumeOneAsync(b)));
                     sub.DropDownItems.Add(Item(L("Ver en el panel"), () => Open("/#/panel")));
                     _menu.Items.Add(sub);
                 }

@@ -99,14 +99,14 @@ class Updater:
                 raise
         logging.info("Saved backup %s", target)
 
-    def run(self, apply):
+    def run(self, apply, reviewed=None):
         latest, available = None, False
         self.publish("checking")
         try:
             old_image, current = self.installed()
             latest = latest_release()
             available = version_tuple(latest) > version_tuple(current)
-            if not apply or not available:
+            if not apply or not available or (reviewed is not None and latest != reviewed):
                 self.publish("ready", latest, available)
                 return
             self.publish("updating", latest, True)
@@ -146,7 +146,16 @@ class Updater:
                 check, apply = (self.requests / name for name in ("check", "apply"))
                 requested = [path for path in (check, apply) if path.is_file()]
                 if requested or time.monotonic() >= next_check:
-                    self.run(apply in requested)
+                    # No instales una versión distinta de la que se mostró en Ajustes.
+                    reviewed = None
+                    if apply in requested:
+                        try:
+                            previous = json.loads(self.state.read_text())
+                            if previous.get("available") and time.time() - apply.stat().st_mtime <= 120:
+                                reviewed = previous.get("latest")
+                        except (OSError, ValueError):
+                            pass
+                    self.run(bool(reviewed), reviewed)
                     for path in requested:
                         path.unlink(missing_ok=True)
                     next_check = time.monotonic() + 30 * 60

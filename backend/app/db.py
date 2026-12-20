@@ -48,6 +48,15 @@ def _ensure_columns() -> None:
                 log.info("Columna agregada: %s.%s", table.name, col.name)
 
 
+def lock_setup(conn) -> None:
+    """Serializa el primer registro y la restauración inicial en la misma transacción."""
+    if conn.dialect.name == "postgresql":
+        conn.execute(text("SELECT pg_advisory_xact_lock(7281001)"))
+    else:
+        # SQLite reserva el turno de escritura incluso si la tabla está vacía.
+        conn.execute(text("UPDATE workspace SET name = name WHERE 1 = 0"))
+
+
 def init_db() -> None:
     from . import models  # noqa: F401  (registra tablas)
     SQLModel.metadata.create_all(engine)

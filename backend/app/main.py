@@ -4,11 +4,13 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
+import time
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import List, Literal, Optional
 
@@ -17,15 +19,16 @@ from fastapi.exceptions import HTTPException as FastAPIHTTPException
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session as DB
 from sqlmodel import select
 
-from . import backup, config, i18n, logic, notify, production
+from . import backup, config, i18n, logic, notify, production, snapshots
 from .i18n import t
 from .auth import Ctx, current, hash_password, new_session, owner, server_admin, verify_password
 from .security import SecurityHeaders, guard_auth, limiter
-from .db import engine, get_db, init_db
+from .db import engine, get_db, init_db, lock_setup
 from .models import (Alert, AppConfig, Batch, Category, Item, Location, Movement, PasswordReset, PushSubscription, Session,
                      ShoppingLine,
                      ShoppingList, User, Workspace, now, utc)
@@ -52,8 +55,15 @@ async def periodic_check():
 async def lifespan(app: FastAPI):
     init_db()
     task = asyncio.create_task(periodic_check())
-    yield
-    task.cancel()
+    jobs = [task]
+    if snapshots.enabled():
+        jobs.append(asyncio.create_task(snapshots.schedule()))
+    try:
+        yield
+    finally:
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
 
 
 app = FastAPI(title="BienAbasto", lifespan=lifespan,
@@ -95,6 +105,7 @@ class RegisterIn(BaseModel):
     email: str
     password: str
     workspace_name: Optional[str] = None
+    time_zone: Optional[str] = None
     profile: str = "generico"
     join_code: Optional[str] = None  # unirse a un espacio existente
     lang: Optional[str] = None  # es | en (por defecto, el de la petición)
@@ -116,6 +127,7 @@ class WorkspaceIn(BaseModel):
     forecast_window_days: Optional[int] = None
     webhook_url: Optional[str] = None
     currency: Optional[str] = None
+    time_zone: Optional[str] = None
     field_defs: Optional[List[dict]] = None
     expiry_warning_days: Optional[int] = None
     lang: Optional[str] = None  # idioma del espacio (webhook)
@@ -127,6 +139,7 @@ class NamedIn(BaseModel):
 
 class ItemIn(BaseModel):
     name: str
+    updated_at: Optional[datetime] = None
     code: Optional[str] = None
     category_id: Optional[int] = None
     location_id: Optional[int] = None
@@ -147,16 +160,23 @@ class ItemIn(BaseModel):
 
 
 class MovementIn(BaseModel):
-    kind: str  # in | out | adjust | waste
+    kind: str  # in | out | sale | adjust | waste
     amount: float
+    expected_quantity: Optional[float] = None
     note: Optional[str] = None
     expires_on: Optional[date] = None  # para entradas de artículos con caducidad
     lot: Optional[str] = None
     batch_id: Optional[int] = None  # salida/merma de un lote específico
 
 
+class CountEntry(BaseModel):
+    item_id: int
+    quantity: float = Field(ge=0, allow_inf_nan=False)
+    expected_quantity: Optional[float] = None
+
+
 class CountIn(BaseModel):
-    counts: List[dict]  # [{item_id, quantity}]
+    counts: List[CountEntry]
 
 
 class LineIn(BaseModel):
@@ -191,7 +211,8 @@ def me_payload(user: User, ws: Workspace) -> dict:
         "user": {"id": user.id, "name": user.name, "email": user.email, "role": user.role, "is_admin": user.is_admin,
                  "email_alerts": user.email_alerts, "lang": user.lang or "es"},
         "workspace": {
-            **dump(ws, exclude=("terms", "join_code")),
+            **dump(ws, exclude=("terms", "join_code", "webhook_url")),
+            "webhook_url": ws.webhook_url if user.role == "owner" else None,
             # Términos en el idioma de quien consulta, respetando lo que el espacio personalizó
             "terms": localized_terms(ws.profile, ws.terms or {}, i18n.lang()),
             "join_code": ws.join_code if user.role == "owner" else None,
@@ -199,14 +220,22 @@ def me_payload(user: User, ws: Workspace) -> dict:
     }
 
 
+def verify_setup(request: Request):
+    code = os.getenv("SETUP_CODE")
+    provided = request.headers.get("X-Setup-Code", "")
+    if code and not secrets.compare_digest(code.encode(), provided.encode()):
+        raise HTTPException(403, "Revisa el código de activación de la instalación")
+
+
 @app.get("/api/config")
 def public_config(db: DB = Depends(get_db)):
     """Lo que el frontend necesita saber antes de iniciar sesión."""
-    first_install = db.exec(select(Workspace)).first() is None
+    first_install = db.exec(select(User.id)).first() is None
     return {
         "signup_enabled": config.get("ALLOW_SIGNUP") or first_install,
         # Instalación nueva y vacía: se ofrece restaurar una copia (migrar desde otra instalación)
-        "can_restore": db.exec(select(User.id)).first() is None,
+        "can_restore": first_install,
+        "setup_code_required": first_install and bool(os.getenv("SETUP_CODE")),
         "smtp_enabled": config.smtp_enabled(),
         "push_enabled": notify.push_available(),
     }
@@ -216,6 +245,12 @@ def public_config(db: DB = Depends(get_db)):
 def register(data: RegisterIn, request: Request, db: DB = Depends(get_db)):
     email = data.email.strip().lower()
     guard_auth(request, email)
+    first_user = db.exec(select(User.id)).first() is None
+    if first_user:
+        verify_setup(request)
+        # Solo una cuenta puede ser la primera incluso con dos registros simultáneos.
+        lock_setup(db.connection())
+        first_user = db.exec(select(User.id)).first() is None
     if "@" not in email or len(email) > 254:
         raise HTTPException(400, "Correo inválido")
     if not data.name.strip():
@@ -240,21 +275,19 @@ def register(data: RegisterIn, request: Request, db: DB = Depends(get_db)):
         ws = Workspace(
             name=(data.workspace_name or ("My workspace" if lang == "en" else "Mi espacio")).strip(), profile=data.profile,
             join_code=secrets.token_hex(3).upper(), terms=profile_terms(data.profile, lang),
-            units=c["units"], coverage_days=p["coverage_days"],
+            units=c["units"], coverage_days=p["coverage_days"], time_zone=logic.time_zone(data.time_zone),
             default_lead_time_days=p["lead_time_days"],
             field_defs=profile_fields(data.profile, lang),
             expiry_warning_days=p.get("expiry_warning_days", 3), lang=lang,
         )
         db.add(ws)
-        db.commit()
-        db.refresh(ws)
+        db.flush()
         for cat in c["categories"]:
             db.add(Category(workspace_id=ws.id, name=cat))
         for loc in c["locations"]:
             db.add(Location(workspace_id=ws.id, name=loc))
         role = "owner"
     # El primer usuario de la instalación administra el servidor
-    first_user = db.exec(select(User.id)).first() is None
     user = User(workspace_id=ws.id, email=email, name=data.name.strip(),
                 password_hash=hash_password(data.password), role=role, lang=user_lang, is_admin=first_user)
     db.add(user)
@@ -268,7 +301,7 @@ def login(data: LoginIn, request: Request, db: DB = Depends(get_db)):
     email = data.email.strip().lower()
     guard_auth(request, email)
     user = db.exec(select(User).where(User.email == email)).first()
-    if not user or not verify_password(data.password, user.password_hash):
+    if not user or not user.active or not verify_password(data.password, user.password_hash):
         raise HTTPException(401, "Correo o contraseña incorrectos")
     limiter.reset(f"acct:{email}")
     token = new_session(db, user, data.device_name, request.headers.get("user-agent"))
@@ -296,7 +329,7 @@ def forgot_password(data: ForgotIn, request: Request, db: DB = Depends(get_db)):
         raise HTTPException(501, "Este servidor no tiene correo configurado. Pide al administrador que "
                                  "restablezca tu contraseña.")
     user = db.exec(select(User).where(User.email == email)).first()
-    if user:
+    if user and user.active:
         token = secrets.token_urlsafe(32)
         db.add(PasswordReset(token_hash=hashlib.sha256(token.encode()).hexdigest(), user_id=user.id))
         db.commit()
@@ -325,6 +358,8 @@ def reset_password(data: ResetIn, request: Request, db: DB = Depends(get_db)):
     if len(data.password) < 8:
         raise HTTPException(400, "La contraseña debe tener al menos 8 caracteres")
     user = db.get(User, row.user_id)
+    if not user or not user.active:
+        raise HTTPException(400, "El enlace no es válido o ya caducó. Pide otro.")
     user.password_hash = hash_password(data.password)
     db.add(user)
     for r in db.exec(select(PasswordReset).where(PasswordReset.user_id == user.id)):
@@ -544,6 +579,8 @@ def get_server_update(ctx: Ctx = Depends(server_admin)):
     current_version = os.getenv("APP_VERSION", "dev")
     directory = os.getenv("BIENABASTO_UPDATE_DIR")
     if not directory:
+        if os.getenv("BIENABASTO_LOCAL") == "1":
+            return {"enabled": False, "current": current_version, "local": True}
         return {"enabled": False, "current": current_version}
 
     root = Path(directory)
@@ -551,17 +588,32 @@ def get_server_update(ctx: Ctx = Depends(server_admin)):
         state = json.loads((root / "state/status.json").read_text())
     except (OSError, ValueError):
         state = {}
-    pending = any((root / "requests" / action).exists() for action in ("check", "apply"))
+    now_s = time.time()
+    requests = [root / "requests" / action for action in ("check", "apply")]
+    try:
+        ages = [now_s - path.stat().st_mtime for path in requests if path.exists()]
+        idle = now_s - (root / "state/status.json").stat().st_mtime if state else 0
+    except OSError:
+        ages, idle = [], 0
+    phase = state.get("phase", "starting")
+    timeout = 1200 if phase == "updating" else 120
+    if idle > 2400 or (phase in ("checking", "updating") and idle > timeout) or max(ages, default=0) > timeout:
+        phase = "offline"
     return {"enabled": True, "current": current_version, "latest": state.get("latest"),
-            "phase": state.get("phase", "starting"), "available": state.get("available", False),
-            "pending": pending}
+            "phase": phase, "available": state.get("available", False) and phase != "offline",
+            "pending": bool(ages) and phase != "offline"}
 
 
 @app.post("/api/admin/update/{action}", status_code=202)
-def request_server_update(action: Literal["check", "apply"], ctx: Ctx = Depends(server_admin)):
+def request_server_update(action: Literal["check", "apply"], version: Optional[str] = None,
+                          ctx: Ctx = Depends(server_admin)):
     directory = os.getenv("BIENABASTO_UPDATE_DIR")
     if not directory:
         raise HTTPException(503, "El actualizador del servidor no está conectado")
+    if action == "apply":
+        state = get_server_update(ctx)
+        if not state.get("available") or (version is not None and version != state.get("latest")):
+            raise HTTPException(409, "Busca actualizaciones antes de instalar")
     request = Path(directory) / "requests" / action
     try:
         # La misma solicitud queda pendiente hasta que el actualizador del host la procesa.
@@ -628,9 +680,59 @@ def _smtp_error(e: Exception) -> str:
 
 # ---------------- Copias de seguridad y migración ----------------
 
-def _backup_restore(data: bytes) -> dict:
+@app.get("/api/admin/snapshots")
+def snapshot_status(ctx: Ctx = Depends(server_admin)):
+    return snapshots.status()
+
+
+def _save_snapshot(kind):
     try:
-        return backup.restore(backup.read_upload(data))
+        snapshots.save(kind)
+    except Exception:
+        raise HTTPException(503, snapshots.UNAVAILABLE)
+
+
+@app.post("/api/admin/snapshots")
+def save_snapshot(ctx: Ctx = Depends(server_admin)):
+    if not snapshots.enabled():
+        raise HTTPException(503, "Respaldos automáticos desactivados")
+    _save_snapshot("manual")
+    return snapshots.status()
+
+
+@app.get("/api/admin/snapshots/{name}")
+def download_snapshot(name: str, ctx: Ctx = Depends(server_admin)):
+    if not snapshots.enabled():
+        raise HTTPException(404, "No encontrado")
+    if name == "key":
+        path = snapshots.key_path()
+        name = "bienabasto-recovery-key.txt"
+    elif snapshots.NAME.fullmatch(name):
+        path = snapshots.folder() / name
+    else:
+        raise HTTPException(404, "No encontrado")
+    if path.is_symlink() or not path.is_file():
+        raise HTTPException(404, "No encontrado")
+    return FileResponse(path, media_type="application/octet-stream", filename=name)
+
+
+async def _upload(request: Request):
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > snapshots.MAX_FILE:
+            raise HTTPException(413, "El archivo es demasiado grande")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def _backup_restore(data: bytes, key: str = "", *, empty_only: bool = False) -> dict:
+    try:
+        tables = backup.read_upload(snapshots.decrypt(data, key))
+        if not empty_only:
+            _save_snapshot("restore")
+        return backup.restore(tables, empty_only=empty_only)
+    except backup.AlreadyInitialized:
+        raise HTTPException(403, "Este servidor ya tiene datos. Restaura desde Ajustes → Servidor.")
     except backup.BackupError as e:
         raise HTTPException(400, t(e.key, **e.kw))
 
@@ -652,7 +754,7 @@ async def restore_backup(request: Request, confirm: str = "", ctx: Ctx = Depends
         raise HTTPException(400, "Confirma que quieres reemplazar todos los datos")
     admin_email = ctx.user.email
     db.close()  # suelta la conexión antes de reemplazar las tablas (SQLite bloquea si queda abierta)
-    summary = _backup_restore(await request.body())
+    summary = await asyncio.to_thread(_backup_restore, await _upload(request), request.headers.get("X-Recovery-Key", ""))
     log.warning("Datos restaurados desde una copia por %s: %s", admin_email, summary)
     return summary
 
@@ -661,10 +763,12 @@ async def restore_backup(request: Request, confirm: str = "", ctx: Ctx = Depends
 async def restore_on_first_install(request: Request, db: DB = Depends(get_db)):
     """Instalación nueva y vacía: restaurar una copia sin cuenta (igual que el primer registro)."""
     guard_auth(request, "setup-restore")
+    verify_setup(request)
     if db.exec(select(User.id)).first() is not None:
         raise HTTPException(403, "Este servidor ya tiene datos. Restaura desde Ajustes → Servidor.")
     db.close()
-    summary = _backup_restore(await request.body())
+    summary = await asyncio.to_thread(_backup_restore, await _upload(request),
+                                      request.headers.get("X-Recovery-Key", ""), empty_only=True)
     log.warning("Instalación nueva restaurada desde una copia: %s", summary)
     return summary
 
@@ -675,6 +779,8 @@ async def restore_on_first_install(request: Request, db: DB = Depends(get_db)):
 def update_workspace(data: WorkspaceIn, ctx: Ctx = Depends(owner), db: DB = Depends(get_db)):
     ws = db.get(Workspace, ctx.ws.id)
     for k, v in data.model_dump(exclude_unset=True).items():
+        if k == "time_zone":
+            v = logic.time_zone(v)
         if k == "webhook_url":
             v = (v or "").strip() or None
             if v and not v.startswith(("http://", "https://")):
@@ -754,7 +860,32 @@ def test_webhook(ctx: Ctx = Depends(owner)):
 @app.get("/api/members")
 def members(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     us = db.exec(select(User).where(User.workspace_id == ctx.ws.id)).all()
-    return [{"id": u.id, "name": u.name, "email": u.email, "role": u.role, "is_admin": u.is_admin} for u in us]
+    return [{"id": u.id, "name": u.name, "email": u.email, "role": u.role,
+             "is_admin": u.is_admin, "active": u.active} for u in us if u.active or ctx.user.role == "owner"]
+
+
+class AccessIn(BaseModel):
+    active: bool
+
+
+@app.put("/api/members/{member_id}/access")
+def member_access(member_id: int, data: AccessIn, ctx: Ctx = Depends(owner), db: DB = Depends(get_db)):
+    logic.lock_workspace(db, ctx.ws.id)
+    member = db.get(User, member_id)
+    if not member or member.workspace_id != ctx.ws.id:
+        raise HTTPException(404, "No encontrado")
+    if member.role != "member" or member.is_admin:
+        raise HTTPException(403, "No puedes cambiar el acceso de quien administra el espacio o el servidor")
+    if member.active and not data.active:
+        for model in (Session, PasswordReset, PushSubscription):
+            for row in db.exec(select(model).where(model.user_id == member_id)):
+                db.delete(row)
+        ctx.ws.join_code = secrets.token_hex(3).upper()
+        db.add(ctx.ws)
+    member.active = data.active
+    db.add(member)
+    db.commit()
+    return {"active": member.active}
 
 
 # ---------------- Catálogos (categorías / ubicaciones) ----------------
@@ -813,10 +944,20 @@ def get_item(db: DB, ctx: Ctx, item_id: int) -> Item:
     return item
 
 
+def valid_quantity(q: float) -> bool:
+    return math.isfinite(q) and 0 <= q <= 1e12 and round(q, 4) == q
+
+
+STALE = "Las existencias cambiaron. Actualiza la página y revisa la cantidad antes de guardar"
+
+
 def validate_item(data: ItemIn, ctx: Ctx, db: DB, item_id: Optional[int] = None) -> None:
     if not data.name.strip():
         raise HTTPException(400, "El nombre es obligatorio")
-    if min(data.quantity, data.min_quantity, data.target_quantity) < 0 or data.pack_size <= 0:
+    amounts = (data.quantity, data.min_quantity, data.target_quantity, data.pack_size)
+    data.unit = data.unit.strip()
+    if (not data.unit or any(not valid_quantity(q) for q in amounts) or not data.pack_size
+            or (data.unit_cost is not None and (not math.isfinite(data.unit_cost) or data.unit_cost < 0))):
         raise HTTPException(400, "Cantidades inválidas")
     for model, oid in ((Category, data.category_id), (Location, data.location_id)):
         if oid is not None:
@@ -857,15 +998,15 @@ def list_items(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
 def create_item(data: ItemIn, ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     validate_item(data, ctx, db)
     qty = data.quantity
-    item = Item(**data.model_dump(exclude={"quantity", "initial_expires_on", "initial_lot"}),
+    item = Item(**data.model_dump(exclude={"quantity", "initial_expires_on", "initial_lot", "updated_at"}),
                 workspace_id=ctx.ws.id, quantity=0)
     item.name = item.name.strip()
     db.add(item)
-    db.commit()
-    db.refresh(item)
+    db.flush()
     if qty:
         logic.apply_movement(db, ctx.ws, item, "in", qty, ctx.user.id, note="Existencia inicial",
-                             expires_on=data.initial_expires_on, lot=data.initial_lot)
+                             expires_on=data.initial_expires_on, lot=data.initial_lot, commit=False)
+    db.commit()
     after_change(db, ctx.ws)
     db.refresh(item)
     return item_out(item, logic.statuses(db, ctx.ws, [item])[item.id])
@@ -876,9 +1017,11 @@ def update_item(item_id: int, data: ItemIn, ctx: Ctx = Depends(current), db: DB 
     item = get_item(db, ctx, item_id)
     logic.lock_stock(db, [item_id])
     db.refresh(item)
+    if data.updated_at is not None and utc(data.updated_at) != utc(item.updated_at):
+        raise HTTPException(409, STALE)
     validate_item(data, ctx, db, item_id)
     was_tracking = item.track_expiry
-    for k, v in data.model_dump(exclude={"quantity", "initial_expires_on", "initial_lot"}).items():
+    for k, v in data.model_dump(exclude={"quantity", "initial_expires_on", "initial_lot", "updated_at"}).items():
         setattr(item, k, v)
     item.name = item.name.strip()
     item.updated_at = now()
@@ -888,9 +1031,9 @@ def update_item(item_id: int, data: ItemIn, ctx: Ctx = Depends(current), db: DB 
         for b in db.exec(select(Batch).where(Batch.item_id == item.id)):
             db.delete(b)
     db.add(item)
-    db.commit()
     if data.quantity != item.quantity:
-        logic.apply_movement(db, ctx.ws, item, "adjust", data.quantity, ctx.user.id, note="Edición")
+        logic.apply_movement(db, ctx.ws, item, "adjust", data.quantity, ctx.user.id, note="Edición", commit=False)
+    db.commit()
     after_change(db, ctx.ws)
     db.refresh(item)
     return item_out(item, logic.statuses(db, ctx.ws, [item])[item.id])
@@ -909,15 +1052,20 @@ def delete_item(item_id: int, ctx: Ctx = Depends(current), db: DB = Depends(get_
 @app.post("/api/items/{item_id}/movements")
 def add_movement(item_id: int, data: MovementIn, ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     item = get_item(db, ctx, item_id)
-    if data.kind not in ("in", "out", "adjust", "waste") or data.amount < 0:
+    if data.kind not in ("in", "out", "sale", "adjust", "waste") or data.amount < 0:
         raise HTTPException(400, "Movimiento inválido")
+    logic.lock_stock(db, [item_id])
+    db.refresh(item)
+    if data.expected_quantity is not None and item.quantity != data.expected_quantity:
+        raise HTTPException(409, STALE)
     if data.batch_id:
         b = db.get(Batch, data.batch_id)
         if not b or b.item_id != item.id:
             raise HTTPException(400, "Lote inválido")
     note = data.note or ("Merma" if data.kind == "waste" else None)
     logic.apply_movement(db, ctx.ws, item, data.kind, data.amount, ctx.user.id, note,
-                         expires_on=data.expires_on, lot=data.lot, batch_id=data.batch_id)
+                         expires_on=data.expires_on, lot=data.lot, batch_id=data.batch_id, commit=False)
+    db.commit()
     after_change(db, ctx.ws)
     db.refresh(item)
     return item_out(item, logic.statuses(db, ctx.ws, [item])[item.id])
@@ -942,7 +1090,7 @@ def list_batches(item_id: int, ctx: Ctx = Depends(current), db: DB = Depends(get
         db.refresh(item)
         logic.reconcile_batches(db, item)
         db.commit()
-    t = logic.today()
+    t = logic.today(ctx.ws)
     return [{**dump(b), "days": (b.expires_on - t).days if b.expires_on else None}
             for b in logic.item_batches(db, item)]
 
@@ -973,7 +1121,7 @@ def discard_batch(batch_id: int, ctx: Ctx = Depends(current), db: DB = Depends(g
     """Desecha un lote completo (merma): resta su cantidad sin contarla como consumo."""
     b = get_batch(db, ctx, batch_id)
     item = get_item(db, ctx, b.item_id)
-    vencido = b.expires_on and b.expires_on < logic.today()
+    vencido = b.expires_on and b.expires_on < logic.today(ctx.ws)
     logic.apply_movement(db, ctx.ws, item, "waste", b.quantity, ctx.user.id,
                          note="Merma (vencido)" if vencido else "Merma", batch_id=b.id)
     after_change(db, ctx.ws)
@@ -984,16 +1132,22 @@ def discard_batch(batch_id: int, ctx: Ctx = Depends(current), db: DB = Depends(g
 @app.post("/api/count")
 def bulk_count(data: CountIn, ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     """Conteo rápido: fija la existencia de varios artículos a la vez."""
+    ids = {row.item_id for row in data.counts}
+    if len(ids) != len(data.counts):
+        raise HTTPException(400, "Cantidad inválida")
+    local = db.exec(select(Item.id).where(Item.workspace_id == ctx.ws.id, Item.id.in_(list(ids)))).all()
+    if len(local) != len(ids):
+        raise HTTPException(404, "No encontrado")
+    logic.lock_stock(db, list(local))
     n = 0
-    for c in data.counts:
-        try:
-            item = get_item(db, ctx, int(c["item_id"]))
-            q = float(c["quantity"])
-        except (KeyError, ValueError, TypeError, HTTPException):
-            continue
-        if q >= 0 and q != item.quantity:
-            logic.apply_movement(db, ctx.ws, item, "adjust", q, ctx.user.id, note="Conteo")
+    for row in data.counts:
+        item = get_item(db, ctx, row.item_id)
+        if row.expected_quantity is not None and item.quantity != row.expected_quantity:
+            raise HTTPException(409, STALE)
+        if row.quantity != item.quantity:
+            logic.apply_movement(db, ctx.ws, item, "adjust", row.quantity, ctx.user.id, note="Conteo", commit=False)
             n += 1
+    db.commit()
     after_change(db, ctx.ws)
     return {"updated": n}
 
@@ -1045,6 +1199,10 @@ def import_items(data: ImportIn, ctx: Ctx = Depends(current), db: DB = Depends(g
     """Importa/actualiza artículos desde CSV (mismas columnas que la exportación).
     Si el nombre ya existe se actualiza; categorías/ubicaciones nuevas se crean."""
     reader = csv.DictReader(io.StringIO(data.csv.lstrip("﻿")))
+    if not reader.fieldnames or "name" not in reader.fieldnames:
+        raise HTTPException(400, "El archivo debe incluir la columna name")
+    logic.lock_workspace(db, ctx.ws.id)
+    logic.lock_stock(db, list(db.exec(select(Item.id).where(Item.workspace_id == ctx.ws.id))))
     cats = {c.name.lower(): c for c in db.exec(select(Category).where(Category.workspace_id == ctx.ws.id))}
     locs = {l.name.lower(): l for l in db.exec(select(Location).where(Location.workspace_id == ctx.ws.id))}
     existing = {i.name.lower(): i for i in db.exec(
@@ -1058,38 +1216,49 @@ def import_items(data: ImportIn, ctx: Ctx = Depends(current), db: DB = Depends(g
         if name.lower() not in store:
             o = model(workspace_id=ctx.ws.id, name=name)
             db.add(o)
-            db.commit()
-            db.refresh(o)
+            db.flush()
             store[name.lower()] = o
         return store[name.lower()].id
 
-    def num(v, default=0.0):
-        try:
-            return float(str(v).replace(",", ".")) if str(v).strip() != "" else default
-        except ValueError:
+    def num(v, default=0.0, *, cost=False):
+        if v is None or not v.strip():
             return default
+        try:
+            n = float(v.replace(",", "."))
+            if valid_quantity(n) or (cost and math.isfinite(n) and n >= 0):
+                return n
+        except ValueError:
+            pass
+        raise HTTPException(400, t("Cantidad inválida en la fila {n}", n=reader.line_num))
 
     created = updated = 0
     for row in reader:
         name = (row.get("name") or "").strip()
-        if not name:
-            continue
+        if not name or None in row:
+            raise HTTPException(400, t("Fila inválida: {n}", n=reader.line_num))
         item = existing.get(name.lower())
         is_new = item is None
         if is_new:
             item = Item(workspace_id=ctx.ws.id, name=name)
-        item.code = row.get("code") or item.code
+        was_tracking = item.track_expiry
+        item.code = (row.get("code") or "").strip() or item.code
+        if item.code and db.exec(select(Item.id).where(
+            Item.workspace_id == ctx.ws.id, Item.active.is_(True), Item.id != (item.id or -1),
+            Item.code == item.code)).first():
+            raise HTTPException(409, t("Fila inválida: {n}", n=reader.line_num))
         item.category_id = ref(cats, Category, row.get("category")) or item.category_id
         item.location_id = ref(locs, Location, row.get("location")) or item.location_id
         item.unit = row.get("unit") or item.unit
         item.min_quantity = num(row.get("min_quantity"), item.min_quantity)
         item.target_quantity = num(row.get("target_quantity"), item.target_quantity)
-        item.pack_size = num(row.get("pack_size"), item.pack_size) or 1
+        item.pack_size = num(row.get("pack_size"), item.pack_size)
+        if not item.pack_size:
+            raise HTTPException(400, t("Cantidad inválida en la fila {n}", n=reader.line_num))
         lt = row.get("lead_time_days")
         item.lead_time_days = int(num(lt)) if lt not in (None, "") else item.lead_time_days
         item.supplier = row.get("supplier") or item.supplier
         uc = row.get("unit_cost")
-        item.unit_cost = num(uc) if uc not in (None, "") else item.unit_cost
+        item.unit_cost = num(uc, cost=True) if uc not in (None, "") else item.unit_cost
         item.notes = row.get("notes") or item.notes
         te = row.get("track_expiry")
         if te not in (None, ""):
@@ -1105,14 +1274,17 @@ def import_items(data: ImportIn, ctx: Ctx = Depends(current), db: DB = Depends(g
             raise HTTPException(400, t("Fila «{name}»: {e}", name=name, e=e))
         if item.track_expiry and item.id:
             logic.reconcile_batches(db, item)
+        elif was_tracking and not item.track_expiry:
+            raise HTTPException(400, "Desactiva el control de caducidad desde la ficha del artículo")
+        item.updated_at = now()
         db.add(item)
-        db.commit()
-        db.refresh(item)
+        db.flush()
         existing[name.lower()] = item
-        q = row.get("quantity")
-        if q not in (None, "") and num(q) != item.quantity:
-            logic.apply_movement(db, ctx.ws, item, "adjust", max(num(q), 0), ctx.user.id, note="Importación")
+        q = num(row.get("quantity"), item.quantity)
+        if q != item.quantity:
+            logic.apply_movement(db, ctx.ws, item, "adjust", q, ctx.user.id, note="Importación", commit=False)
         created, updated = created + is_new, updated + (not is_new)
+    db.commit()
     after_change(db, ctx.ws)
     return {"created": created, "updated": updated}
 
@@ -1133,7 +1305,7 @@ def dashboard(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
         key=lambda x: ({"out": 0, "low": 1, "forecast": 2}[x["status"]["level"]],
                        x["status"]["days_left"] if x["status"]["days_left"] is not None else 1e9),
     )
-    value = sum((i.unit_cost or 0) * i.quantity for i in items)
+    value = sum((i.unit_cost or 0) * st[i.id].usable_qty for i in items)
     sl = logic.sync_list(db, ctx.ws)
     pending = len(db.exec(select(ShoppingLine).where(ShoppingLine.list_id == sl.id,
                                                      ShoppingLine.quantity > 0)).all())
@@ -1165,6 +1337,7 @@ def list_payload(db: DB, ctx: Ctx, sl: ShoppingList) -> dict:
     lines = db.exec(select(ShoppingLine).where(ShoppingLine.list_id == sl.id)).all()
     ids = [l.item_id for l in lines if l.item_id]
     items = {i.id: i for i in db.exec(select(Item).where(Item.id.in_(ids)))} if ids else {}
+    expiry = logic.expiry_info(db, ctx.ws, list(items.values()))
     out, total = [], 0.0
     for l in lines:
         if l.quantity <= 0:  # línea automática descartada por el usuario
@@ -1172,10 +1345,11 @@ def list_payload(db: DB, ctx: Ctx, sl: ShoppingList) -> dict:
         it = items.get(l.item_id)
         cost = (it.unit_cost or 0) * l.quantity if it and it.unit_cost else None
         total += cost or 0
+        available = max(0, round(it.quantity - expiry.get(it.id, {}).get("expired", 0), 4)) if it else None
         out.append({**dump(l), "name": it.name if it else l.label,
                     "unit": l.unit or (it.unit if it else ""), "supplier": it.supplier if it else None,
                     "category_id": it.category_id if it else None,
-                    "stock": it.quantity if it else None, "est_cost": cost,
+                    "stock": available, "est_cost": cost,
                     "track_expiry": bool(it and it.track_expiry)})
     out.sort(key=lambda x: (x["checked"], (x["supplier"] or "~").lower(), (x["name"] or "").lower()))
     return {"id": sl.id, "created_at": sl.created_at, "lines": out, "est_total": round(total, 2)}
@@ -1187,6 +1361,7 @@ def get_shopping(ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
 
 
 def get_line(db: DB, ctx: Ctx, line_id: int) -> ShoppingLine:
+    logic.lock_workspace(db, ctx.ws.id)
     line = db.get(ShoppingLine, line_id)
     sl = db.get(ShoppingList, line.list_id) if line else None
     if not line or not sl or sl.workspace_id != ctx.ws.id or sl.status != "open":
@@ -1196,6 +1371,8 @@ def get_line(db: DB, ctx: Ctx, line_id: int) -> ShoppingLine:
 
 @app.post("/api/shopping/lines")
 def add_line(data: LineIn, ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
+    if not valid_quantity(data.quantity) or not data.quantity:
+        raise HTTPException(400, "Cantidad inválida")
     sl = logic.open_list(db, ctx.ws)
     if data.item_id:
         get_item(db, ctx, data.item_id)
@@ -1218,7 +1395,7 @@ def add_line(data: LineIn, ctx: Ctx = Depends(current), db: DB = Depends(get_db)
 def patch_line(line_id: int, data: LinePatch, ctx: Ctx = Depends(current), db: DB = Depends(get_db)):
     line = get_line(db, ctx, line_id)
     if data.quantity is not None:
-        if data.quantity <= 0:
+        if not valid_quantity(data.quantity) or not data.quantity:
             raise HTTPException(400, "Cantidad inválida")
         line.quantity, line.edited = data.quantity, True
     if data.checked is not None:
@@ -1239,7 +1416,7 @@ def delete_line(line_id: int, ctx: Ctx = Depends(current), db: DB = Depends(get_
     if line.source == "auto":
         # Se mantiene como "descartada" para que la regeneración no la vuelva a crear
         # hasta que cambie el inventario: la marcamos editada con cantidad 0 -> la ocultamos.
-        line.edited, line.quantity = True, 0
+        line.edited, line.quantity, line.checked = True, 0, False
         db.add(line)
     else:
         db.delete(line)
@@ -1283,7 +1460,7 @@ def email_shopping(data: EmailListIn, ctx: Ctx = Depends(current), db: DB = Depe
     lines = [f"{l['name']}: {fmtq(l['quantity'])} {l['unit'] or ''}".strip()
              + (f"  ({l['supplier']})" if l["supplier"] else "") for l in pending]
     if data.to == "all":
-        to = [u.email for u in db.exec(select(User).where(User.workspace_id == ctx.ws.id))]
+        to = [u.email for u in db.exec(select(User).where(User.workspace_id == ctx.ws.id, User.active.is_(True)))]
     else:
         to = [ctx.user.email]
     terms = localized_terms(ctx.ws.profile, ctx.ws.terms or {}, i18n.lang())
@@ -1317,7 +1494,11 @@ FRONTEND = Path(os.getenv("FRONTEND_DIR", Path(__file__).resolve().parents[2] / 
 
 
 @app.get("/api/health")
-def health():
+def health(db: DB = Depends(get_db)):
+    try:
+        db.exec(select(Workspace.id).limit(1)).first()
+    except SQLAlchemyError:
+        return JSONResponse({"ok": False}, status_code=503)
     return {"ok": True, "version": os.getenv("APP_VERSION", "dev")}
 
 

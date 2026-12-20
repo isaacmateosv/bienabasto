@@ -18,13 +18,17 @@ from typing import Dict, List
 from sqlalchemy import Boolean, Date, DateTime, Float, Integer, create_engine, delete, func, insert, inspect, select, text
 from sqlmodel import SQLModel
 
-from .db import engine
-from .models import utc
+from .db import engine, lock_setup
+from .models import User, utc
 
 FORMAT = "bienabasto-backup"
 FORMAT_VERSION = 1
 SKIP = {"session", "passwordreset"}  # se regeneran solas; no tiene sentido llevarlas
 MAX_BYTES = 200 * 1024 * 1024
+
+
+class AlreadyInitialized(Exception):
+    """Otra persona terminó de configurar el servidor durante la carga."""
 
 
 class BackupError(ValueError):
@@ -51,6 +55,11 @@ def _jsonable(v):
 def export_backup(app_version: str) -> dict:
     tables = {}
     with engine.connect() as conn:
+        # Todas las tablas deben reflejar el mismo instante, incluso si alguien produce durante la copia.
+        if conn.dialect.name == "postgresql":
+            conn = conn.execution_options(isolation_level="REPEATABLE READ")
+        elif conn.dialect.name == "sqlite":
+            conn.exec_driver_sql("BEGIN")
         for t in _tables():
             rows = conn.execute(select(t)).mappings().all()
             tables[t.name] = [{k: _jsonable(v) for k, v in r.items()} for r in rows]
@@ -102,6 +111,8 @@ def read_upload(data: bytes) -> Dict[str, List[dict]]:
         raise BackupError("El archivo no es una copia de BienAbasto ni una base de datos SQLite")
     if not isinstance(doc, dict) or doc.get("format") != FORMAT or not isinstance(doc.get("tables"), dict):
         raise BackupError("El archivo no es una copia de BienAbasto ni una base de datos SQLite")
+    if type(doc.get("version", 1)) is not int:
+        raise BackupError("La copia está dañada")
     if doc.get("version", 1) > FORMAT_VERSION:
         raise BackupError("La copia es de una versión más nueva de BienAbasto; actualiza este servidor primero")
     return doc["tables"]
@@ -169,14 +180,24 @@ def summarize(tables: Dict[str, List[dict]]) -> dict:
             "items": len(tables.get("item", [])), "movements": len(tables.get("movement", []))}
 
 
-def restore(tables: Dict[str, List[dict]]) -> dict:
+def restore(tables: Dict[str, List[dict]], *, empty_only: bool = False) -> dict:
     """Reemplaza todos los datos por los de la copia, en una sola transacción."""
     if not tables.get("user"):
         raise BackupError("La copia no tiene usuarios")
-    prepared = [(t, _prepare(t, tables.get(t.name) or [])) for t in _tables()]
+    if not tables.get("workspace") or not all(isinstance(rows, list) for rows in tables.values()):
+        raise BackupError("La copia está dañada")
+    try:
+        prepared = [(t, _prepare(t, tables.get(t.name) or [])) for t in _tables()]
+    except (ValueError, TypeError, OverflowError, AttributeError) as e:
+        raise BackupError("La copia está dañada") from e
     every = list(SQLModel.metadata.sorted_tables)
     try:
         with engine.begin() as conn:
+            if empty_only:
+                # El registro pudo completarse mientras el archivo se subía o se validaba.
+                lock_setup(conn)
+                if conn.execute(select(User.id).limit(1)).first() is not None:
+                    raise AlreadyInitialized()
             for t in reversed(every):
                 conn.execute(delete(t))
             for t, rows in prepared:
@@ -190,7 +211,7 @@ def restore(tables: Dict[str, List[dict]]) -> dict:
                         conn.execute(text("SELECT setval(pg_get_serial_sequence(:t, 'id'), :v, :called)"),
                                      {"t": engine.dialect.identifier_preparer.quote(t.name),
                                       "v": top or 1, "called": bool(top)})
-    except BackupError:
+    except (AlreadyInitialized, BackupError):
         raise
     except Exception as e:  # noqa: BLE001
         raise BackupError("No se pudo restaurar la copia: {e}", e=str(e).splitlines()[0][:200]) from e

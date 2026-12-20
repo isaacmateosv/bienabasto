@@ -16,7 +16,7 @@ requiere atención y te avisan.
 
 **Qué muestran**: lo que requiere atención (agotado, bajo mínimo, por agotarse), los lotes por
 vencer y tu lista de compras. Puedes marcar lo comprado desde el menú, copiarla, marcar «usé 1» de
-un lote por vencer y abrir la web en la sección correcta.
+un lote vigente contado en unidades y abrir la web para registrar cantidades por peso o volumen.
 
 **Sesión**: al conectar se crea una *sesión de dispositivo*. La contraseña no se guarda; la sesión
 dura mientras la uses y la puedes cerrar desde la web (*Ajustes → Sesiones y dispositivos*).
