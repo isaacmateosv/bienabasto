@@ -1,6 +1,6 @@
-fastapi>=0.110
-uvicorn[standard]>=0.29
-sqlmodel>=0.0.16
-psycopg[binary]>=3.1
-pywebpush>=2.0
-cryptography>=42
+fastapi>=0.162.5
+uvicorn[standard]>=0.54.0
+sqlmodel>=0.0.49
+psycopg[binary]>=3.3.10
+pywebpush>=2.5.0
+cryptography>=51.0.1
